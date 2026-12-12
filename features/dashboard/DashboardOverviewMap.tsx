@@ -57,7 +57,7 @@ export function DashboardOverviewMap({
   onResetFilter,
   magma,
 }: DashboardOverviewMapProps) {
-  const { scopedFamilies } = useConsole();
+  const { scopedFamilies, allowedRegions } = useConsole();
 
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [selectedHazardId, setSelectedHazardId] = useState<string | null>(null);
@@ -217,6 +217,7 @@ export function DashboardOverviewMap({
           members={members}
           hazards={hazards}
           filter={filter}
+          allowedRegions={allowedRegions}
           magmaUnavailable={magmaUnavailable}
           showHazardLayer={true}
           showMemberLayer={true}

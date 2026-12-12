@@ -1,0 +1,344 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  extractOperatorApiError,
+  isOperatorRequestAborted,
+} from "@/features/monitoring/services/operatorMonitoringService";
+import {
+  extractGeoJsonCenter,
+  mapBackendDashboardToSnapshot,
+  mapBackendFamilyDetailToOperatorDetail,
+  mapBackendFamilySummaryToCircle,
+  mapBackendHazardFeedsToRecords,
+  mapBackendHazardLayersToSnapshot,
+  mapBackendMapFeatureToFamilyMemberRecord,
+  mapBackendMapToSnapshot,
+  mapBackendRegionsToKabupatenOptions,
+  mapHazardExposure,
+  mapLocationFreshness,
+} from "@/lib/api/mappers/operatorMappers";
+import {
+  buildSimulationDashboardSnapshot,
+  buildSimulationFamiliesPage,
+  resolveSimulationScope,
+} from "@/lib/api/operatorSimulation";
+import { OPERATOR_PROFILES } from "@/lib/data/simulationDataset";
+import {
+  backendHazardLayersPayloadSchema,
+  backendMonitoringDashboardPayloadSchema,
+  backendMonitoringFamilyDetailPayloadSchema,
+  backendMonitoringMapPayloadSchema,
+  monitoringFilterQuerySchema,
+  operatorFamiliesQuerySchema,
+  operatorFamilyIdUuidSchema,
+  operatorMapQuerySchema,
+  parseBboxString,
+} from "@/lib/validation/operatorSchemas";
+
+describe("Operator Zod Schemas & DTO Mappers", () => {
+  it("validates radius triad, bbox, zoom, context_id, limit, and UUID path params", () => {
+    const partialRadius = monitoringFilterQuerySchema.safeParse({
+      center_lat: -8.15,
+      center_lng: 112.95,
+    });
+    assert.equal(partialRadius.success, false);
+
+    const outOfRangeRadius = monitoringFilterQuerySchema.safeParse({
+      center_lat: -8.15,
+      center_lng: 112.95,
+      radius_m: 150000,
+    });
+    assert.equal(outOfRangeRadius.success, false);
+
+    const validRadius = monitoringFilterQuerySchema.safeParse({
+      city_id: "3508",
+      center_lat: -8.15,
+      center_lng: 112.95,
+      radius_m: 5000,
+      context_id: "semeru-2026",
+    });
+    assert.equal(validRadius.success, true);
+
+    const longContext = monitoringFilterQuerySchema.safeParse({
+      context_id: "c".repeat(101),
+    });
+    assert.equal(longContext.success, false);
+
+    assert.deepEqual(parseBboxString("112.8,-8.3,113.1,-8.0"), [
+      112.8, -8.3, 113.1, -8.0,
+    ]);
+    assert.equal(parseBboxString("113.1,-8.3,112.8,-8.0"), null);
+    assert.equal(parseBboxString("112.8,-8.3,bad,-8.0"), null);
+
+    assert.equal(
+      operatorMapQuerySchema.safeParse({ bbox: "112.8,-8.3,113.1,-8.0", zoom: 12 })
+        .success,
+      true
+    );
+    assert.equal(operatorMapQuerySchema.safeParse({ zoom: 25 }).success, false);
+    assert.equal(operatorMapQuerySchema.safeParse({ zoom: 12.5 }).success, false);
+
+    assert.equal(
+      operatorFamiliesQuerySchema.safeParse({ limit: 50, status: "sos" }).success,
+      true
+    );
+    assert.equal(
+      operatorFamiliesQuerySchema.safeParse({ limit: 101 }).success,
+      false
+    );
+    assert.equal(
+      operatorFamilyIdUuidSchema.safeParse(
+        "550e8400-e29b-41d4-a716-446655440000"
+      ).success,
+      true
+    );
+    assert.equal(
+      operatorFamilyIdUuidSchema.safeParse("fc-sim-01").success,
+      false
+    );
+  });
+
+  it("maps freshness, hazard exposure, [lng, lat] GeoJSON points, and orphan districts", () => {
+    assert.equal(mapLocationFreshness("fresh"), "current");
+    assert.equal(mapLocationFreshness("stale"), "stale");
+    assert.equal(mapLocationFreshness("unknown"), "unavailable");
+
+    assert.equal(mapHazardExposure("exposed"), "exposed");
+    assert.equal(mapHazardExposure("outside"), "outside_mapped_zone");
+    assert.equal(mapHazardExposure("unknown"), "unknown");
+
+    const samplePolygon = {
+      type: "MultiPolygon",
+      coordinates: [
+        [
+          [
+            [112.9, -8.2],
+            [113.0, -8.2],
+            [113.0, -8.1],
+            [112.9, -8.1],
+            [112.9, -8.2],
+          ],
+        ],
+      ],
+    };
+
+    const center = extractGeoJsonCenter(samplePolygon);
+    assert.deepEqual(center, { lat: -8.15, lng: 112.95 });
+
+    const regions = [
+      {
+        id: "kec-pronojiwo",
+        parent_id: "kab-lumajang",
+        name: "Kec. Pronojiwo",
+        level: "district" as const,
+        source: "kemendagri",
+        boundary_version: "2024",
+        data_mode: "live" as const,
+        boundary: samplePolygon,
+      },
+    ];
+
+    const mappedRegions = mapBackendRegionsToKabupatenOptions(regions);
+    assert.equal(mappedRegions.length, 1);
+    assert.equal(mappedRegions[0].id, "kab-lumajang");
+    assert.equal(mappedRegions[0].kecamatan.length, 1);
+    assert.equal(mappedRegions[0].kecamatan[0].id, "kec-pronojiwo");
+    assert.equal(mappedRegions[0].kecamatan[0].centerLat, -8.15);
+
+    const mappedMember = mapBackendMapFeatureToFamilyMemberRecord(
+      {
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [112.95, -8.15] },
+        properties: {
+          user_id: "12345678-1111-2222-3333-444455556666",
+          safety_status: "sos",
+          location_freshness: "fresh",
+          hazard_exposure: "unknown",
+        },
+      },
+      regions
+    );
+    assert.equal(mappedMember.location.latitude, -8.15);
+    assert.equal(mappedMember.location.longitude, 112.95);
+    assert.equal(mappedMember.location.freshness, "current");
+    assert.equal(mappedMember.location.kecamatanId, "kec-pronojiwo");
+    assert.equal(mappedMember.location.kabupatenId, "kab-lumajang");
+    assert.equal(mappedMember.maskedPhone, null);
+  });
+
+  it("normalizes nullable BE DTOs (hazards, dashboard, map zoom gating, coverage_complete)", () => {
+    const parsedDashboard = backendMonitoringDashboardPayloadSchema.safeParse({
+      as_of: "2026-12-12T10:00:00Z",
+      freshness_cutoff: "2026-12-12T09:30:00Z",
+      filter: {},
+      kpi: { users: 4, families: 2, safe: 2, sos: 1, unconfirmed: 1, gps_stale: 1 },
+      districts: null,
+      location_unknown: null,
+      hazard_sources: [
+        {
+          feed: "ground-movements",
+          source: "MAGMA Indonesia",
+          data_mode: "",
+          status: "unavailable",
+          stale: true,
+          fetched_at: null,
+          coverage: "unknown",
+        },
+      ],
+    });
+    assert.equal(parsedDashboard.success, true);
+    if (parsedDashboard.success) {
+      const snap = mapBackendDashboardToSnapshot(parsedDashboard.data);
+      assert.deepEqual(snap.districts, {});
+      assert.equal(snap.locationUnknown, null);
+      assert.equal(snap.hazardSources[0].dataMode, "");
+      assert.equal(snap.hazardSources[0].fetchedAt, null);
+    }
+
+    const parsedHazards = backendHazardLayersPayloadSchema.safeParse({
+      feeds: [
+        {
+          feed: "earthquakes",
+          source: "BMKG",
+          data_mode: "live",
+          status: "available",
+          stale: false,
+          fetched_at: "2026-12-12T10:00:00Z",
+          coverage: "indonesia",
+          items: [
+            {
+              id: "eq-1",
+              title: "Gempa Selatan",
+              lat: -8.5,
+              lng: 112.8,
+              level: null,
+              magnitude: 5.8,
+              tsunami: true,
+              occurred_at: null,
+            },
+          ],
+        },
+        {
+          feed: "ground-movements",
+          source: "MAGMA",
+          data_mode: "",
+          status: "available",
+          stale: false,
+          fetched_at: null,
+          coverage: "indonesia",
+          items: [
+            {
+              id: "gm-1",
+              title: "Laporan Gerakan Tanah Nasional",
+              lat: null,
+              lng: null,
+              level: null,
+              magnitude: null,
+              tsunami: null,
+              occurred_at: null,
+            },
+          ],
+        },
+      ],
+      wms: { status: "unavailable" },
+    });
+    assert.equal(parsedHazards.success, true);
+    if (parsedHazards.success) {
+      const layerSnap = mapBackendHazardLayersToSnapshot(parsedHazards.data);
+      assert.equal(layerSnap.wmsStatus, "unavailable");
+      assert.equal(layerSnap.feeds[1].items.length, 1);
+      assert.equal(layerSnap.hazards.length, 1);
+      assert.equal(layerSnap.hazards[0].type, "tsunami");
+      assert.equal(layerSnap.hazards[0].alertLevel, "awas");
+
+      const records = mapBackendHazardFeedsToRecords(parsedHazards.data.feeds);
+      assert.equal(records.length, 1);
+    }
+
+    const parsedMap = backendMonitoringMapPayloadSchema.safeParse({
+      as_of: "2026-12-12T10:00:00Z",
+      kpi: { users: 1, families: 1, safe: 0, sos: 1, unconfirmed: 0, gps_stale: 0 },
+      regions: null,
+      visible_by_district: null,
+      hazard_feeds: null,
+      members: { type: "FeatureCollection", features: [] },
+    });
+    assert.equal(parsedMap.success, true);
+    if (parsedMap.success) {
+      const zoomLow = mapBackendMapToSnapshot(parsedMap.data, 10);
+      assert.equal(zoomLow.detailedMembersIncluded, false);
+      const zoomHigh = mapBackendMapToSnapshot(parsedMap.data, 12);
+      assert.equal(zoomHigh.detailedMembersIncluded, true);
+    }
+
+    const parsedDetail = backendMonitoringFamilyDetailPayloadSchema.safeParse({
+      id: "550e8400-e29b-41d4-a716-446655440000",
+      name: "Keluarga Semeru",
+      coverage_complete: false,
+      safety_status: "unconfirmed",
+      visible_members: 1,
+      members: [
+        {
+          user_id: "u-1",
+          display_name: "Warga 1",
+          district_id: "kec-pronojiwo",
+          lat: -8.17,
+          lng: 112.94,
+          recorded_at: "2026-12-12T09:50:00Z",
+          safety_status: "safe",
+          location_freshness: "fresh",
+          hazard_exposure: "unknown",
+        },
+      ],
+    });
+    assert.equal(parsedDetail.success, true);
+    if (parsedDetail.success) {
+      const detail = mapBackendFamilyDetailToOperatorDetail(parsedDetail.data);
+      assert.equal(detail.family.coverageComplete, false);
+      assert.equal(detail.members[0].maskedPhone, null);
+      assert.equal(detail.members[0].hasSmsConsent, false);
+
+      const circle = mapBackendFamilySummaryToCircle(
+        detail.family,
+        detail.members
+      );
+      assert.equal(circle.hasOutOfScopeMembers, true);
+      assert.equal(circle.coverageComplete, false);
+    }
+  });
+
+  it("supports district-scoped simulation fallback, invalid cursor 422, and safe browser error helpers", () => {
+    const districtSession = {
+      ...OPERATOR_PROFILES.operator_lumajang,
+      allowedKabupatenIds: ["kec-pronojiwo"],
+    };
+    const scope = resolveSimulationScope(districtSession.allowedKabupatenIds);
+    assert.equal(scope.regions.length, 1);
+    assert.equal(scope.regions[0].kecamatan.length, 1);
+    assert.equal(scope.regions[0].kecamatan[0].id, "kec-pronojiwo");
+
+    const dash = buildSimulationDashboardSnapshot({}, districtSession, scope);
+    assert.deepEqual(Object.keys(dash.districts), ["kec-pronojiwo"]);
+    assert.equal(dash.kpi.users, 3);
+
+    const badCursor = buildSimulationFamiliesPage(
+      { limit: 25, status: "all", cursor: "non-existent" },
+      districtSession,
+      scope
+    );
+    assert.equal(badCursor.ok, false);
+    if (!badCursor.ok) {
+      assert.equal(badCursor.status, 422);
+    }
+
+    assert.equal(isOperatorRequestAborted(new DOMException("Aborted", "AbortError")), true);
+    assert.equal(isOperatorRequestAborted({ name: "CanceledError" }), true);
+    assert.equal(isOperatorRequestAborted(new Error("Network down")), false);
+
+    const extracted = extractOperatorApiError(
+      { response: { status: 503, data: { message: "Layanan sibuk" } } },
+      "Fallback"
+    );
+    assert.deepEqual(extracted, { status: 503, message: "Layanan sibuk" });
+  });
+});

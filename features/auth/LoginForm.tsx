@@ -43,10 +43,13 @@ const LOCALHOST_ROLE_OPTIONS: readonly LocalhostRoleOption[] = [
 export function LoginForm({
   sessionExpired,
   allowLocalhostAutoLogin,
+  isLiveBackend = false,
 }: {
   sessionExpired: boolean;
   allowLocalhostAutoLogin: boolean;
+  isLiveBackend?: boolean;
 }) {
+  const canAutoLogin = allowLocalhostAutoLogin && !isLiveBackend;
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [passcode, setPasscode] = useState("");
@@ -58,7 +61,7 @@ export function LoginForm({
   );
 
   async function handleLocalhostAutoLogin(option: LocalhostRoleOption) {
-    if (!allowLocalhostAutoLogin || submitting) return;
+    if (!canAutoLogin || submitting) return;
     if (
       typeof window !== "undefined" &&
       !isLocalhostHostname(window.location.hostname)
@@ -94,12 +97,22 @@ export function LoginForm({
     if (submitting) return;
 
     setErrorMessage(null);
-    if (identifier.trim().length < 3) {
-      setErrorMessage("Masukkan email atau username operator minimal 3 karakter.");
+    const minIdentifierLen = isLiveBackend ? 1 : 3;
+    const minPasscodeLen = isLiveBackend ? 1 : 6;
+    if (identifier.trim().length < minIdentifierLen) {
+      setErrorMessage(
+        isLiveBackend
+          ? "Masukkan username atau email operator."
+          : "Masukkan email atau username operator minimal 3 karakter."
+      );
       return;
     }
-    if (passcode.length < 6) {
-      setErrorMessage("Kata sandi wajib diisi minimal 6 karakter.");
+    if (passcode.length < minPasscodeLen) {
+      setErrorMessage(
+        isLiveBackend
+          ? "Kata sandi wajib diisi."
+          : "Kata sandi wajib diisi minimal 6 karakter."
+      );
       return;
     }
 
@@ -164,7 +177,11 @@ export function LoginForm({
             required
             value={identifier}
             onChange={(e) => setIdentifier(e.target.value)}
-            placeholder="operator.wilayah@cuak.id"
+            placeholder={
+              isLiveBackend
+                ? "Username operator"
+                : "operator.wilayah@cuak.id"
+            }
             className="mt-1.5 min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-navy placeholder:text-muted focus:border-navy"
           />
         </div>
@@ -182,10 +199,14 @@ export function LoginForm({
             type="password"
             autoComplete="current-password"
             required
-            minLength={6}
+            minLength={isLiveBackend ? 1 : 6}
             value={passcode}
             onChange={(e) => setPasscode(e.target.value)}
-            placeholder="Minimal 6 karakter"
+            placeholder={
+              isLiveBackend
+                ? "Masukkan kata sandi operator"
+                : "Minimal 6 karakter"
+            }
             className="mt-1.5 min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-navy placeholder:text-muted focus:border-navy"
           />
         </div>
@@ -199,7 +220,7 @@ export function LoginForm({
         </button>
       </form>
 
-      {allowLocalhostAutoLogin ? (
+      {canAutoLogin ? (
         <div className="cuak-inset mt-5 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-navy">
@@ -243,15 +264,17 @@ export function LoginForm({
         </div>
       ) : null}
 
-      <div className="cuak-inset mt-5 px-3.5 py-3 text-xs text-ink">
-        <p className="font-semibold text-navy">Akun Operator Prototipe</p>
-        <p className="mt-1 font-mono text-muted">
-          operator.lumajang@cuak.id / operator.sleman@cuak.id
-        </p>
-        <p className="mt-1 text-muted">
-          Gunakan kata sandi minimal 6 karakter sesuai akun yang terdaftar.
-        </p>
-      </div>
+      {!isLiveBackend ? (
+        <div className="cuak-inset mt-5 px-3.5 py-3 text-xs text-ink">
+          <p className="font-semibold text-navy">Akun Operator Prototipe</p>
+          <p className="mt-1 font-mono text-muted">
+            operator.lumajang@cuak.id / operator.sleman@cuak.id
+          </p>
+          <p className="mt-1 text-muted">
+            Gunakan kata sandi minimal 6 karakter sesuai akun yang terdaftar.
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }

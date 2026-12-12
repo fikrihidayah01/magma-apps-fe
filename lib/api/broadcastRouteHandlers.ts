@@ -1,132 +1,48 @@
 import { randomUUID } from "node:crypto";
-import { NextResponse } from "next/server";
-import type { z } from "zod";
+import type { NextResponse } from "next/server";
 import {
-  getBroadcastBatchByClientRequestId, getBroadcastBatchById, isBatchAccessible,
-  listAccessibleBatches, saveBroadcastBatch, updateBroadcastBatch,
-} from "@/lib/api/broadcastStore";
+  handleLiveGetBroadcastStatus,
+  handleLivePostBroadcast,
+  handlePostBroadcastPreview,
+  listLiveBatchesForOperator,
+} from "@/lib/api/broadcastBackendAdapter";
 import {
-  ALLOWLISTED_SMOKE_TEST_NUMBER, assertLiveRecipientAllowed, fetchHttpSmsMessageStatus,
-  HttpSmsClientError, HttpSmsGuardError, sendHttpSmsMessage, SMOKE_TEST_EXACT_MESSAGE,
-  type HttpSmsHttpClient,
+  authorizeOperator,
+  buildBatchId,
+  checkSameOrigin,
+  computeSummary,
+  errorJson,
+  findAccessibleBatch,
+  findIdempotentBatchResponse,
+  mapHttpSmsErrorResponse,
+  MASKED_SMOKE_TEST_PHONE,
+  NO_STORE_HEADERS,
+  okJson,
+  parseBody,
+  resolveLiveTargetPhone,
+  resolveLiveToken,
+  type BroadcastRouteDeps,
+} from "@/lib/api/broadcastRouteHelpers";
+import { listAccessibleBatches, saveBroadcastBatch, updateBroadcastBatch } from "@/lib/api/broadcastStore";
+import {
+  ALLOWLISTED_SMOKE_TEST_NUMBER,
+  assertLiveRecipientAllowed,
+  fetchHttpSmsMessageStatus,
+  HttpSmsClientError,
+  HttpSmsGuardError,
+  sendHttpSmsMessage,
+  SMOKE_TEST_EXACT_MESSAGE,
 } from "@/lib/api/external/httpsms";
-import { assertSameOrigin, OriginGuardError } from "@/lib/auth/originGuard";
-import { getOperatorSession } from "@/lib/auth/session";
+import { isBackendConfigured } from "@/lib/api/server";
 import { OPERATIONAL_MEMBERS } from "@/lib/data/operatorDataset";
-import {
-  broadcastPayloadSchema, broadcastResendSchema, type BroadcastPayloadInput,
-} from "@/lib/validation/schemas";
-import type {
-  BroadcastBatchRecord, BroadcastRecipientOutcome, OperatorSession, SmsDeliveryState,
-} from "@/types/cuak";
+import { broadcastPayloadSchema, broadcastResendSchema, type BroadcastPayloadInput } from "@/lib/validation/schemas";
+import type { BroadcastBatchRecord, BroadcastRecipientOutcome, OperatorSession, SmsDeliveryState } from "@/types/cuak";
 
-export const NO_STORE_HEADERS = {
-  "Cache-Control": "no-store, no-cache, must-revalidate, private",
-} as const;
+export { handlePostBroadcastPreview, NO_STORE_HEADERS, type BroadcastRouteDeps };
 
-const MASKED_SMOKE_TEST_PHONE = "+62 857-****-8317";
-
-export interface BroadcastRouteDeps {
-  getSession?: () => Promise<OperatorSession | null>;
-  httpSmsClient?: HttpSmsHttpClient;
-  senderNumber?: string;
-}
-
-function errorJson(status: number, msg: string, extra?: Record<string, unknown>): NextResponse {
-  return NextResponse.json({ error: msg, message: msg, ...extra }, { status, headers: NO_STORE_HEADERS });
-}
-
-function okJson(data: unknown, status = 200): NextResponse {
-  return NextResponse.json(data, { status, headers: NO_STORE_HEADERS });
-}
-
-async function authorizeOperator(
-  deps?: BroadcastRouteDeps
-): Promise<{ session: OperatorSession } | { response: NextResponse }> {
-  const session = await (deps?.getSession ?? getOperatorSession)();
-  if (!session) return { response: errorJson(401, "Sesi operator tidak aktif atau belum login.") };
-  if (session.role !== "operator") {
-    return { response: errorJson(403, "Akses ditolak: hanya akun operator resmi yang berwenang.") };
-  }
-  return { session };
-}
-
-function checkSameOrigin(request: Request): NextResponse | null {
-  try {
-    assertSameOrigin(request);
-    return null;
-  } catch (error: unknown) {
-    return errorJson(403, error instanceof OriginGuardError ? error.message : "Origin permintaan tidak diizinkan.");
-  }
-}
-
-async function parseBody<T>(
-  request: Request,
-  schema: z.ZodType<T>,
-  invalidJsonMsg: string,
-  fallbackValidationMsg: string
-): Promise<{ data: T } | { response: NextResponse }> {
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return { response: errorJson(400, invalidJsonMsg) };
-  }
-  const parsed = schema.safeParse(rawBody);
-  if (!parsed.success) {
-    return { response: errorJson(400, parsed.error.issues[0]?.message ?? fallbackValidationMsg) };
-  }
-  return { data: parsed.data };
-}
-
-function findAccessibleBatch(
-  batchId: string,
-  session: OperatorSession
-): { batch: BroadcastBatchRecord } | { response: NextResponse } {
-  const batch = getBroadcastBatchById(batchId);
-  if (!batch) return { response: errorJson(404, "Batch broadcast tidak ditemukan.") };
-  if (!isBatchAccessible(batch, session)) {
-    return { response: errorJson(403, "Batch broadcast berada di luar cakupan izin operator.") };
-  }
-  return { batch };
-}
-
-function computeSummary(recipients: BroadcastRecipientOutcome[]): Record<SmsDeliveryState, number> {
-  const summary: Record<SmsDeliveryState, number> = {
-    accepted: 0, sent: 0, delivered: 0, failed: 0, unknown: 0,
-  };
-  for (const r of recipients) summary[r.state] += 1;
-  return summary;
-}
-
-function buildBatchId(prefix: "BATCH-SIM" | "BATCH-LIVE"): string {
-  return `${prefix}-${String(Date.now()).slice(-4)}-${randomUUID().slice(0, 4).toUpperCase()}`;
-}
-
-function mapHttpSmsErrorResponse(error: unknown): NextResponse {
-  if (error instanceof HttpSmsGuardError) return errorJson(403, error.message, { code: error.code });
-  if (error instanceof HttpSmsClientError) return errorJson(error.status, error.message);
-  return errorJson(502, "Terjadi gangguan saat menghubungi gateway httpSMS.");
-}
-
-function resolveLiveTargetPhone(recipient: BroadcastRecipientOutcome): string {
-  return recipient.maskedPhone === MASKED_SMOKE_TEST_PHONE
-    ? ALLOWLISTED_SMOKE_TEST_NUMBER
-    : recipient.maskedPhone;
-}
-
-function findIdempotentBatchResponse(
-  clientRequestId: string | undefined,
-  session: OperatorSession,
-  forbiddenMessage: string
-): NextResponse | null {
-  if (!clientRequestId) return null;
-  const existing = getBroadcastBatchByClientRequestId(clientRequestId);
-  if (!existing) return null;
-  if (!isBatchAccessible(existing, session)) {
-    return errorJson(403, forbiddenMessage);
-  }
-  return okJson({ batch: existing }, 200);
+function isRequestObject(value: Request | BroadcastRouteDeps | undefined): value is Request {
+  if (!value || typeof value !== "object") return false;
+  return value instanceof Request || typeof (value as Request).headers?.get === "function";
 }
 
 async function handleSmokeTestBroadcast(
@@ -134,12 +50,12 @@ async function handleSmokeTestBroadcast(
   session: OperatorSession,
   deps?: BroadcastRouteDeps
 ): Promise<NextResponse> {
-  const existingResponse = findIdempotentBatchResponse(
+  const existing = findIdempotentBatchResponse(
     input.clientRequestId,
     session,
     "Batch uji terbatas berada di luar cakupan izin operator."
   );
-  if (existingResponse) return existingResponse;
+  if (existing) return existing;
 
   try {
     assertLiveRecipientAllowed(input.smokeTestPhone?.trim() ?? "");
@@ -160,7 +76,6 @@ async function handleSmokeTestBroadcast(
       client: deps?.httpSmsClient,
       senderNumber: deps?.senderNumber,
     });
-
     const recipient: BroadcastRecipientOutcome = {
       recipientId: "smoke-test-allowlisted",
       displayName: "Nomor Uji Terbatas (Allowlist)",
@@ -172,16 +87,23 @@ async function handleSmokeTestBroadcast(
       requestId: result.requestId,
       statusCheckedAt: new Date().toISOString(),
     };
-
     const batch: BroadcastBatchRecord = {
-      id: buildBatchId("BATCH-LIVE"), createdAt: new Date().toISOString(),
-      operatorName: session.name, regionLabel: input.regionLabel,
-      internalTitle: input.internalTitle, category: input.category,
-      messageBody: SMOKE_TEST_EXACT_MESSAGE, targetCount: 1,
-      summary: computeSummary([recipient]), recipients: [recipient],
-      gatewayMode: "httpsms_live", isSimulated: false,
-      allowedKabupatenIds: [...session.allowedKabupatenIds], operatorId: session.id,
-      isAiDraft: input.isAiDraft, aiDraftConfirmed: input.aiDraftConfirmed,
+      id: buildBatchId("BATCH-LIVE"),
+      createdAt: new Date().toISOString(),
+      operatorName: session.name,
+      regionLabel: input.regionLabel,
+      internalTitle: input.internalTitle,
+      category: input.category,
+      messageBody: SMOKE_TEST_EXACT_MESSAGE,
+      targetCount: 1,
+      summary: computeSummary([recipient]),
+      recipients: [recipient],
+      gatewayMode: "httpsms_live",
+      isSimulated: false,
+      allowedKabupatenIds: [...session.allowedKabupatenIds],
+      operatorId: session.id,
+      isAiDraft: input.isAiDraft,
+      aiDraftConfirmed: input.aiDraftConfirmed,
     };
     return okJson({ batch: saveBroadcastBatch(batch, input.clientRequestId) }, 201);
   } catch (error: unknown) {
@@ -198,12 +120,12 @@ function simOutcome(index: number, offline?: boolean): { state: SmsDeliveryState
 }
 
 function handleSimulatedBroadcast(input: BroadcastPayloadInput, session: OperatorSession): NextResponse {
-  const existingResponse = findIdempotentBatchResponse(
+  const existing = findIdempotentBatchResponse(
     input.clientRequestId,
     session,
     "Batch broadcast berada di luar cakupan izin operator."
   );
-  if (existingResponse) return existingResponse;
+  if (existing) return existing;
 
   const uniqueIds = Array.from(new Set(input.recipientIds));
   const eligibleMembers = uniqueIds
@@ -221,7 +143,9 @@ function handleSimulatedBroadcast(input: BroadcastPayloadInput, session: Operato
     deduplicatedPhones.add(m.maskedPhone);
     return true;
   });
-  if (finalTargets.length === 0) return errorJson(400, "Tidak ada penerima valid dalam cakupan izin saat ini.");
+  if (finalTargets.length === 0) {
+    return errorJson(400, "Tidak ada penerima valid dalam cakupan izin saat ini.");
+  }
 
   const recipients: BroadcastRecipientOutcome[] = finalTargets.map((member, index) => ({
     recipientId: member.userId,
@@ -232,37 +156,55 @@ function handleSimulatedBroadcast(input: BroadcastPayloadInput, session: Operato
   }));
 
   const batch: BroadcastBatchRecord = {
-    id: buildBatchId("BATCH-SIM"), createdAt: new Date().toISOString(),
-    operatorName: session.name, regionLabel: input.regionLabel,
-    internalTitle: input.internalTitle, category: input.category,
-    messageBody: input.messageBody.trim(), targetCount: recipients.length,
-    summary: computeSummary(recipients), recipients,
-    gatewayMode: input.simulateGatewayOffline ? "offline_mock" : "simulation", isSimulated: true,
-    allowedKabupatenIds: [...session.allowedKabupatenIds], operatorId: session.id,
-    isAiDraft: input.isAiDraft, aiDraftConfirmed: input.aiDraftConfirmed,
+    id: buildBatchId("BATCH-SIM"),
+    createdAt: new Date().toISOString(),
+    operatorName: session.name,
+    regionLabel: input.regionLabel,
+    internalTitle: input.internalTitle,
+    category: input.category,
+    messageBody: input.messageBody.trim(),
+    targetCount: recipients.length,
+    summary: computeSummary(recipients),
+    recipients,
+    gatewayMode: input.simulateGatewayOffline ? "offline_mock" : "simulation",
+    isSimulated: true,
+    allowedKabupatenIds: [...session.allowedKabupatenIds],
+    operatorId: session.id,
+    isAiDraft: input.isAiDraft,
+    aiDraftConfirmed: input.aiDraftConfirmed,
   };
   return okJson({ batch: saveBroadcastBatch(batch, input.clientRequestId) }, 201);
 }
 
-export async function handleGetBroadcast(deps?: BroadcastRouteDeps): Promise<NextResponse> {
-  const auth = await authorizeOperator(deps);
+export async function handleGetBroadcast(
+  requestOrDeps?: Request | BroadcastRouteDeps,
+  maybeDeps?: BroadcastRouteDeps
+): Promise<NextResponse> {
+  const request = isRequestObject(requestOrDeps) ? requestOrDeps : undefined;
+  const deps = isRequestObject(requestOrDeps) ? maybeDeps : requestOrDeps;
+  const auth = await authorizeOperator(deps, request);
   if ("response" in auth) return auth.response;
-  return okJson({ batches: listAccessibleBatches(auth.session) });
+
+  if (isBackendConfigured()) {
+    const token = await resolveLiveToken(request, deps);
+    if (!token) return errorJson(401, "Sesi operator tidak aktif atau belum login.");
+    return okJson({ batches: listLiveBatchesForOperator(auth.session.id), backendMode: true });
+  }
+  return okJson({ batches: listAccessibleBatches(auth.session), backendMode: false });
 }
 
-export async function handlePostBroadcast(
-  request: Request,
-  deps?: BroadcastRouteDeps
-): Promise<NextResponse> {
+export async function handlePostBroadcast(request: Request, deps?: BroadcastRouteDeps): Promise<NextResponse> {
   const originError = checkSameOrigin(request);
   if (originError) return originError;
 
-  const auth = await authorizeOperator(deps);
+  const auth = await authorizeOperator(deps, request);
   if ("response" in auth) return auth.response;
 
-  const parsed = await parseBody(
-    request, broadcastPayloadSchema, "Payload broadcast tidak valid.", "Validasi broadcast gagal."
-  );
+  if (isBackendConfigured()) {
+    return handleLivePostBroadcast(request, auth.session, deps);
+  }
+
+  const parsed = await parseBody(request, broadcastPayloadSchema, "Payload broadcast tidak valid.", "Validasi broadcast gagal.");
   if ("response" in parsed) return parsed.response;
 
   const input = parsed.data;
@@ -274,12 +216,13 @@ export async function handlePostBroadcast(
     : handleSimulatedBroadcast(input, auth.session);
 }
 
-export async function handleGetBroadcastStatus(
-  request: Request,
-  deps?: BroadcastRouteDeps
-): Promise<NextResponse> {
-  const auth = await authorizeOperator(deps);
+export async function handleGetBroadcastStatus(request: Request, deps?: BroadcastRouteDeps): Promise<NextResponse> {
+  const auth = await authorizeOperator(deps, request);
   if ("response" in auth) return auth.response;
+
+  if (isBackendConfigured()) {
+    return handleLiveGetBroadcastStatus(request, auth.session, deps);
+  }
 
   const batchId = new URL(request.url).searchParams.get("batchId")?.trim();
   if (!batchId) return errorJson(400, "Parameter batchId wajib diisi.");
@@ -325,19 +268,18 @@ export async function handleGetBroadcastStatus(
   return okJson(pollError ? { batch: updatedBatch, pollError } : { batch: updatedBatch });
 }
 
-export async function handlePostBroadcastResend(
-  request: Request,
-  deps?: BroadcastRouteDeps
-): Promise<NextResponse> {
+export async function handlePostBroadcastResend(request: Request, deps?: BroadcastRouteDeps): Promise<NextResponse> {
   const originError = checkSameOrigin(request);
   if (originError) return originError;
 
-  const auth = await authorizeOperator(deps);
+  const auth = await authorizeOperator(deps, request);
   if ("response" in auth) return auth.response;
 
-  const parsed = await parseBody(
-    request, broadcastResendSchema, "Payload pengiriman ulang tidak valid.", "Validasi pengiriman ulang gagal."
-  );
+  if (isBackendConfigured()) {
+    return errorJson(400, "Pengiriman ulang per penerima tidak tersedia pada mode backend terintegrasi. Buat preview target dan batch baru.");
+  }
+
+  const parsed = await parseBody(request, broadcastResendSchema, "Payload pengiriman ulang tidak valid.", "Validasi pengiriman ulang gagal.");
   if ("response" in parsed) return parsed.response;
 
   const lookup = findAccessibleBatch(parsed.data.batchId, auth.session);
@@ -345,11 +287,7 @@ export async function handlePostBroadcastResend(
   const { batch } = lookup;
 
   const targetIdSet = new Set(parsed.data.recipientIds);
-  const failedIdSet = new Set(
-    batch.recipients
-      .filter((r) => targetIdSet.has(r.recipientId) && r.state === "failed")
-      .map((r) => r.recipientId)
-  );
+  const failedIdSet = new Set(batch.recipients.filter((r) => targetIdSet.has(r.recipientId) && r.state === "failed").map((r) => r.recipientId));
   if (failedIdSet.size === 0) {
     return errorJson(400, "Hanya penerima berstatus gagal definitif yang dapat dikirim ulang.");
   }
@@ -361,12 +299,7 @@ export async function handlePostBroadcastResend(
       continue;
     }
     if (batch.gatewayMode !== "httpsms_live") {
-      updatedRecipients.push({
-        ...recipient,
-        state: "sent",
-        reason: "Dikirim ulang setelah persetujuan operator.",
-        statusCheckedAt: new Date().toISOString(),
-      });
+      updatedRecipients.push({ ...recipient, state: "sent", reason: "Dikirim ulang setelah persetujuan operator.", statusCheckedAt: new Date().toISOString() });
       continue;
     }
     const targetPhone = resolveLiveTargetPhone(recipient);

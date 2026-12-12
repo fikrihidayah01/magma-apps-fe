@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LoginForm } from "@/features/auth/LoginForm";
+import { isBackendConfigured } from "@/lib/api/server";
 import { isLocalhostHeaders } from "@/lib/auth/localhostGuard";
 import { getOperatorSession } from "@/lib/auth/session";
 
@@ -25,12 +26,15 @@ async function LoginContent({
     headers(),
   ]);
   const sessionExpired = resolvedParams.reason === "expired";
-  const allowLocalhostAutoLogin = isLocalhostHeaders(headerStore);
+  const isLiveBackend = isBackendConfigured();
+  const allowLocalhostAutoLogin =
+    !isLiveBackend && isLocalhostHeaders(headerStore);
 
   return (
     <LoginForm
       sessionExpired={sessionExpired}
       allowLocalhostAutoLogin={allowLocalhostAutoLogin}
+      isLiveBackend={isLiveBackend}
     />
   );
 }

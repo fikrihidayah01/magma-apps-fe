@@ -1,5 +1,4 @@
 import L from "leaflet";
-import { OPERATIONAL_REGIONS } from "@/lib/data/operatorRegions";
 import { isValidCoordinatePair } from "@/lib/geo/distanceCalc";
 import type { MemberCluster } from "@/lib/geo/memberCluster";
 import {
@@ -9,24 +8,9 @@ import {
   isValidWorkspaceQualifiedLayer,
 } from "@/lib/geo/wmsConfig";
 import type { WmsLayerLoadState } from "@/types/cuak";
+import { collectScopeFitPoints, getRegionCenterPoint } from "./regionCenterHelpers";
 
-export function getRegionCenterPoint(
-  kabupatenId: string,
-  kecamatanId: string
-): [number, number] | null {
-  if (kabupatenId === "all") return null;
-  const kab = OPERATIONAL_REGIONS.find((r) => r.id === kabupatenId);
-  if (!kab) return null;
-  if (kecamatanId !== "all") {
-    const kec = kab.kecamatan.find((k) => k.id === kecamatanId);
-    if (kec && isValidCoordinatePair(kec.centerLat, kec.centerLng)) {
-      return [kec.centerLat, kec.centerLng];
-    }
-  }
-  return isValidCoordinatePair(kab.centerLat, kab.centerLng)
-    ? [kab.centerLat, kab.centerLng]
-    : null;
-}
+export { collectScopeFitPoints, getRegionCenterPoint };
 
 export function zoomMapToCluster(map: L.Map, cluster: MemberCluster): void {
   const coords = cluster.members

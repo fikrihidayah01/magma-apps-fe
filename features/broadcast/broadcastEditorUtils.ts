@@ -11,6 +11,7 @@ import type {
   BroadcastGatewayMode,
   DemoFaultMode,
   FamilyMemberRecord,
+  MagmaHazardRecord,
   PoskoRecord,
 } from "@/types/cuak";
 
@@ -117,9 +118,14 @@ export function evaluateClientTemplateReadiness(params: {
   kabupatenId: string;
   kecamatanId: string;
   poskoList?: PoskoRecord[];
+  hazards?: MagmaHazardRecord[];
+  mode?: "simulation" | "live";
 }): ClientTemplateReadiness {
   const missingFields: string[] = [];
-  const poskoSource = params.poskoList ?? SIMULATED_POSKO;
+  const isLiveMode = params.mode === "live";
+  const poskoSource = params.poskoList ?? (isLiveMode ? [] : SIMULATED_POSKO);
+  const hazardSource =
+    params.hazards ?? (isLiveMode ? [] : OPERATIONAL_MAGMA_HAZARDS);
   const faultMode = params.faultMode ?? "normal";
 
   const isTelemetryFault =
@@ -140,12 +146,21 @@ export function evaluateClientTemplateReadiness(params: {
 
   const scopedHazards = !magmaAvailable
     ? []
-    : OPERATIONAL_MAGMA_HAZARDS.filter(
-        (hazard) =>
-          params.allowedKabupatenIds.includes(hazard.kabupatenId) &&
-          (params.kabupatenId === "all" ||
-            hazard.kabupatenId === params.kabupatenId)
-      );
+    : isLiveMode
+      ? hazardSource.filter(
+          (hazard) =>
+            !hazard.kabupatenId ||
+            ((params.allowedKabupatenIds.includes(hazard.kabupatenId) ||
+              params.kabupatenId === hazard.kabupatenId) &&
+              (params.kabupatenId === "all" ||
+                hazard.kabupatenId === params.kabupatenId))
+        )
+      : hazardSource.filter(
+          (hazard) =>
+            params.allowedKabupatenIds.includes(hazard.kabupatenId) &&
+            (params.kabupatenId === "all" ||
+              hazard.kabupatenId === params.kabupatenId)
+        );
 
   const scopedPosko = poskoSource.filter(
     (posko) =>

@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConsole } from "@/features/console/ConsoleContext";
 import { HazardMapLegend } from "@/features/monitoring/HazardMapLegend";
 import { MonitoringBottomDock } from "@/features/monitoring/MonitoringBottomDock";
@@ -42,16 +42,41 @@ const DEFAULT_WMS_LAYERS = VSI_WMS_CATALOG.filter((l) => l.defaultEnabled).map(
 export function MonitoringView() {
   const {
     filter,
+    allowedRegions,
     updateRadiusFilter,
     resetRegionFilter,
     refreshTick,
     uniqueFilteredMembers,
     scopedFamilies,
     scopedHazards,
+    dataSource,
+    isLoading,
+    isRefreshing,
+    error,
+    isStale,
+    refreshData,
+    setMapViewport,
   } = useConsole();
 
   const magma = useMagmaData(refreshTick);
   const locationCheck = useMyLocationCheck();
+  const viewportTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (viewportTimerRef.current !== null) window.clearTimeout(viewportTimerRef.current);
+      setMapViewport(null);
+    };
+  }, [setMapViewport]);
+
+  const handleViewportChange = useCallback(
+    (bbox: string, zoom: number) => {
+      if (dataSource !== "live") return;
+      if (viewportTimerRef.current !== null) window.clearTimeout(viewportTimerRef.current);
+      viewportTimerRef.current = window.setTimeout(() => setMapViewport(bbox, zoom), 350);
+    },
+    [dataSource, setMapViewport]
+  );
 
   const [basemapId, setBasemapId] = useState<BasemapId>("carto");
   const [panelOpen, setPanelOpen] = useState(true);
@@ -60,53 +85,32 @@ export function MonitoringView() {
   const [showMemberLayer, setShowMemberLayer] = useState(true);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [selectedHazardId, setSelectedHazardId] = useState<string | null>(null);
-  const [enabledWmsLayers, setEnabledWmsLayers] =
-    useState<string[]>(DEFAULT_WMS_LAYERS);
-  const [wmsStatusMap, setWmsStatusMap] = useState<
-    Record<string, WmsLayerLoadState>
-  >({});
-  const [wmsRetryTokens, setWmsRetryTokens] = useState<Record<string, number>>(
-    {}
-  );
+  const [enabledWmsLayers, setEnabledWmsLayers] = useState<string[]>(DEFAULT_WMS_LAYERS);
+  const [wmsStatusMap, setWmsStatusMap] = useState<Record<string, WmsLayerLoadState>>({});
+  const [wmsRetryTokens, setWmsRetryTokens] = useState<Record<string, number>>({});
   const [wmsCheckedAt, setWmsCheckedAt] = useState<string | null>(null);
   const [basemapError, setBasemapError] = useState(false);
 
-  const handleWmsStatusChange = useCallback(
-    (layerId: string, state: WmsLayerLoadState) => {
-      setWmsStatusMap((prev) => ({ ...prev, [layerId]: state }));
-      setWmsCheckedAt(new Date().toISOString());
-    },
-    []
-  );
+  const handleWmsStatusChange = useCallback((layerId: string, state: WmsLayerLoadState) => {
+    setWmsStatusMap((prev) => ({ ...prev, [layerId]: state }));
+    setWmsCheckedAt(new Date().toISOString());
+  }, []);
 
   const handleToggleWmsLayer = useCallback((layerId: string) => {
     setEnabledWmsLayers((prev) =>
-      prev.includes(layerId)
-        ? prev.filter((id) => id !== layerId)
-        : [...prev, layerId]
+      prev.includes(layerId) ? prev.filter((id) => id !== layerId) : [...prev, layerId]
     );
   }, []);
 
   const handleRetryWmsLayer = useCallback((layerId: string) => {
     setWmsStatusMap((prev) => ({ ...prev, [layerId]: "loading" }));
     setWmsCheckedAt(new Date().toISOString());
-    setEnabledWmsLayers((prev) =>
-      prev.includes(layerId) ? prev : [...prev, layerId]
-    );
-    setWmsRetryTokens((prev) => ({
-      ...prev,
-      [layerId]: (prev[layerId] ?? 0) + 1,
-    }));
+    setEnabledWmsLayers((prev) => (prev.includes(layerId) ? prev : [...prev, layerId]));
+    setWmsRetryTokens((prev) => ({ ...prev, [layerId]: (prev[layerId] ?? 0) + 1 }));
   }, []);
 
   const handleSetRadiusCenter = useCallback(
-    (lat: number, lng: number) => {
-      updateRadiusFilter({
-        useRadiusFilter: true,
-        radiusCenterLat: lat,
-        radiusCenterLng: lng,
-      });
-    },
+    (lat: number, lng: number) => updateRadiusFilter({ useRadiusFilter: true, radiusCenterLat: lat, radiusCenterLng: lng }),
     [updateRadiusFilter]
   );
 
@@ -225,6 +229,7 @@ export function MonitoringView() {
           members={uniqueFilteredMembers}
           hazards={scopedHazards}
           filter={filter}
+          allowedRegions={allowedRegions}
           magmaUnavailable={magmaUnavailable}
           showHazardLayer={showHazardLayer}
           showMemberLayer={showMemberLayer}
@@ -262,7 +267,35 @@ export function MonitoringView() {
           onMapClick={(lat, lng) => {
             void locationCheck.checkCoordinates(lat, lng);
           }}
+          onViewportChange={handleViewportChange}
         />
+
+        {dataSource === "live" && (isLoading || error || isStale) ? (
+          <div
+            role={error ? "alert" : "status"}
+            className={`cuak-glass-pill pointer-events-auto absolute top-20 left-3 z-[460] flex max-w-sm items-center gap-2.5 rounded-xl px-3 py-2 text-xs text-ink ${
+              error ? "border border-status-warn/40" : ""
+            }`}
+          >
+            <span className={error ? "font-semibold text-status-sos" : "font-medium text-navy"}>
+              {isLoading
+                ? "Memuat data operator..."
+                : isStale
+                  ? `Data terakhir (${error ?? "gagal menyegarkan"})`
+                  : error}
+            </span>
+            {error ? (
+              <button
+                type="button"
+                disabled={isRefreshing}
+                onClick={refreshData}
+                className="cuak-liquid-btn shrink-0 px-2.5 py-1 text-[11px] font-semibold text-navy"
+              >
+                Muat Ulang
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {!panelOpen ? (
           <button

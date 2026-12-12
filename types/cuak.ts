@@ -35,6 +35,8 @@ export interface KecamatanOption {
   name: string;
   centerLat: number;
   centerLng: number;
+  parentId?: string | null;
+  boundary?: unknown;
 }
 
 export interface KabupatenOption {
@@ -44,6 +46,8 @@ export interface KabupatenOption {
   centerLat: number;
   centerLng: number;
   kecamatan: KecamatanOption[];
+  dataMode?: "live" | "simulation";
+  boundary?: unknown;
 }
 
 export interface MemberLocation {
@@ -82,6 +86,9 @@ export interface FamilyCircleRecord {
   outOfScopeCount: number;
   lastUpdatedAt: string;
   isSimulated: boolean;
+  coverageComplete?: boolean;
+  visibleMembersCount?: number;
+  safetyStatus?: SafetyStatus;
 }
 
 export interface MagmaHazardRecord {
@@ -249,6 +256,7 @@ export interface HazardMapCanvasProps {
   members: FamilyMemberRecord[];
   hazards: MagmaHazardRecord[];
   filter: RegionFilterState;
+  allowedRegions?: KabupatenOption[];
   magmaUnavailable: boolean;
   showHazardLayer: boolean;
   showMemberLayer: boolean;
@@ -282,4 +290,106 @@ export interface HazardMapCanvasProps {
   onSelectVolcano?: (code: string) => void;
   onSelectEarthquake?: (earthquakeId: string) => void;
   onMapClick?: (lat: number, lng: number) => void;
+  onViewportChange?: (bbox: string, zoom: number) => void;
+}
+
+export type OperatorDataSourceMode = "live" | "simulation";
+
+export interface OperatorMonitoringCounts {
+  users: number;
+  families: number;
+  safe: number;
+  sos: number;
+  unconfirmed: number;
+  gpsStale: number;
+}
+
+export interface OperatorHazardSourceStatus {
+  feed: string;
+  source: string;
+  dataMode: "live" | "simulation" | "";
+  status: "available" | "stale" | "unavailable";
+  stale: boolean;
+  fetchedAt: string | null;
+  coverage: string;
+}
+
+export interface OperatorHazardFeedItem {
+  id: string;
+  title: string;
+  lat: number | null;
+  lng: number | null;
+  level: number | null;
+  magnitude: number | null;
+  tsunami: boolean | null;
+  occurredAt: string | null;
+}
+
+export interface OperatorHazardFeed extends OperatorHazardSourceStatus {
+  items: OperatorHazardFeedItem[];
+}
+
+export interface OperatorDashboardSnapshot {
+  sourceMode: OperatorDataSourceMode;
+  asOf: string;
+  freshnessCutoff: string;
+  kpi: OperatorMonitoringCounts;
+  districts: Record<string, OperatorMonitoringCounts>;
+  locationUnknown: number | null;
+  hazardSources: OperatorHazardSourceStatus[];
+}
+
+export interface OperatorMapSnapshot {
+  sourceMode: OperatorDataSourceMode;
+  asOf: string;
+  kpi: OperatorMonitoringCounts;
+  regions: KabupatenOption[];
+  visibleByDistrict: Record<string, number>;
+  hazardFeeds: OperatorHazardFeed[];
+  hazards: MagmaHazardRecord[];
+  members: FamilyMemberRecord[];
+  zoom: number;
+  detailedMembersIncluded: boolean;
+}
+
+export interface OperatorFamilySummary {
+  id: string;
+  name: string;
+  coverageComplete: boolean;
+  safetyStatus: SafetyStatus;
+  visibleMembersCount: number;
+  members?: FamilyMemberRecord[];
+}
+
+export interface OperatorFamiliesPage {
+  sourceMode: OperatorDataSourceMode;
+  asOf: string;
+  families: OperatorFamilySummary[];
+  nextCursor: string | null;
+  statusFilterApplied: boolean;
+}
+
+export interface OperatorFamilyDetail {
+  sourceMode: OperatorDataSourceMode;
+  family: OperatorFamilySummary;
+  members: FamilyMemberRecord[];
+}
+
+export interface OperatorHazardLayersSnapshot {
+  sourceMode: OperatorDataSourceMode;
+  feeds: OperatorHazardFeed[];
+  hazards: MagmaHazardRecord[];
+  wmsStatus: "available" | "unavailable";
+}
+
+export interface ScopedFamilyView {
+  circle: FamilyCircleRecord;
+  visibleMembers: FamilyMemberRecord[];
+  derivedStatus: SafetyStatus;
+  staleCount: number;
+  safeCount: number;
+  sosCount: number;
+  unconfirmedCount: number;
+  visibleMemberCount?: number;
+  breakdownCountsKnown?: boolean;
 }

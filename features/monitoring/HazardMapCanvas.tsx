@@ -5,7 +5,6 @@ import "leaflet/dist/leaflet.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapBasemapSwitcher } from "@/features/monitoring/MapBasemapSwitcher";
 import { getBasemapConfig, type BasemapId } from "@/features/monitoring/mapBasemaps";
-import { isValidCoordinatePair } from "@/lib/geo/distanceCalc";
 import { findNearestEarthquake, findNearestVolcano } from "@/lib/geo/nearestHazard";
 import { CARTO_MIN_ZOOM, DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM } from "@/lib/geo/wmsConfig";
 import type { HazardMapCanvasProps } from "@/types/cuak";
@@ -13,7 +12,7 @@ import { HazardMapHeader } from "./HazardMapHeader";
 import { HazardMapLegend } from "./HazardMapLegend";
 import { syncDistanceGroup, syncHazardGroup, syncMemberGroup, syncSelectionGroup } from "./leafletDomHelpers";
 import { syncCheckedLocationGroup, syncEarthquakeGroup, syncRealVolcanoGroup } from "./magmaDomHelpers";
-import { clearWmsRegistry, getRegionCenterPoint, syncWmsRegistryLayers, zoomMapToCluster, type WmsTrackerEntry } from "./wmsLayerHelpers";
+import { clearWmsRegistry, collectScopeFitPoints, syncWmsRegistryLayers, zoomMapToCluster, type WmsTrackerEntry } from "./wmsLayerHelpers";
 
 interface VectorGroups {
   realVolcano: L.LayerGroup;
@@ -29,6 +28,7 @@ export function HazardMapCanvas({
   members,
   hazards,
   filter,
+  allowedRegions = [],
   showHazardLayer,
   showMemberLayer,
   enabledWmsLayers,
@@ -54,6 +54,7 @@ export function HazardMapCanvas({
   onSelectVolcano,
   onSelectEarthquake,
   onMapClick,
+  onViewportChange,
 }: HazardMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -72,6 +73,7 @@ export function HazardMapCanvas({
     onMapClick,
     onWmsStatusChange,
     onBasemapError,
+    onViewportChange,
   });
 
   const [internalBasemapId, setInternalBasemapId] = useState<BasemapId>("carto");
@@ -89,6 +91,7 @@ export function HazardMapCanvas({
       onMapClick,
       onWmsStatusChange,
       onBasemapError,
+      onViewportChange,
     };
   });
 
@@ -123,29 +126,13 @@ export function HazardMapCanvas({
     const map = mapRef.current;
     if (!map) return;
 
-    const points: [number, number][] = [];
-    for (const m of members) {
-      if (m.location.freshness !== "unavailable" && isValidCoordinatePair(m.location.latitude, m.location.longitude)) {
-        points.push([m.location.latitude as number, m.location.longitude as number]);
-      }
-    }
-
-    if (filter.useRadiusFilter && isValidCoordinatePair(filter.radiusCenterLat, filter.radiusCenterLng)) {
-      points.push([filter.radiusCenterLat, filter.radiusCenterLng]);
-    }
-
-    const regionCenter = getRegionCenterPoint(filter.kabupatenId, filter.kecamatanId);
-    if (points.length === 0 && regionCenter) {
-      points.push(regionCenter);
-    }
-
-    if (points.length === 0 && showLocalFallbackHazards) {
-      for (const h of hazards) {
-        if (isValidCoordinatePair(h.latitude, h.longitude)) {
-          points.push([h.latitude, h.longitude]);
-        }
-      }
-    }
+    const points = collectScopeFitPoints({
+      members,
+      hazards,
+      filter,
+      showLocalFallbackHazards,
+      allowedRegions,
+    });
 
     if (points.length >= 2) {
       map.fitBounds(L.latLngBounds(points), { padding: compact ? [24, 24] : [40, 40], maxZoom: 13 });
@@ -157,12 +144,9 @@ export function HazardMapCanvas({
   }, [
     members,
     hazards,
+    allowedRegions,
     showLocalFallbackHazards,
-    filter.kabupatenId,
-    filter.kecamatanId,
-    filter.useRadiusFilter,
-    filter.radiusCenterLat,
-    filter.radiusCenterLng,
+    filter,
     compact,
   ]);
 
@@ -200,6 +184,11 @@ export function HazardMapCanvas({
     };
 
     map.on("zoomend", () => setZoomLevel(map.getZoom()));
+    map.on("moveend", () => {
+      const b = map.getBounds();
+      const bbox = `${b.getWest().toFixed(5)},${b.getSouth().toFixed(5)},${b.getEast().toFixed(5)},${b.getNorth().toFixed(5)}`;
+      callbacksRef.current.onViewportChange?.(bbox, map.getZoom());
+    });
     map.on("click", (event: L.LeafletMouseEvent) => {
       callbacksRef.current.onMapClick?.(event.latlng.lat, event.latlng.lng);
     });
@@ -276,7 +265,8 @@ export function HazardMapCanvas({
     };
   }, [activeBasemapId]);
 
-  const scopeKey = `${filter.kabupatenId}|${filter.kecamatanId}|${filter.useRadiusFilter}`;
+  const regionScopeKey = allowedRegions.map((region) => region.id).join(",");
+  const scopeKey = `${filter.kabupatenId}|${filter.kecamatanId}|${filter.useRadiusFilter}|${regionScopeKey}`;
   useEffect(() => {
     if (lastFittedScopeRef.current !== scopeKey) {
       lastFittedScopeRef.current = scopeKey;

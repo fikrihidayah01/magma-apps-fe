@@ -1,4 +1,9 @@
 import axios from "axios";
+import type {
+  BackendBroadcastBatch,
+  BackendBroadcastPreview,
+  BroadcastPreviewFilter,
+} from "@/lib/api/broadcastBackendSchemas";
 import { apiClient } from "@/lib/api/client";
 import type {
   AiAnalyzeRequestInput,
@@ -9,6 +14,7 @@ import type {
   AiBroadcastTemplateResult,
   AiEvacuationAnalysisResult,
   BroadcastBatchRecord,
+  BroadcastCategory,
 } from "@/types/cuak";
 
 export interface AiAnalyzeKnowledgeSummary {
@@ -32,6 +38,42 @@ export interface AiTemplateResponse {
 export interface BroadcastPollResponse {
   batch: BroadcastBatchRecord;
   pollError?: string;
+  backendBatch?: BackendBroadcastBatch;
+}
+
+export interface BroadcastListResponse {
+  batches: BroadcastBatchRecord[];
+  backendMode: boolean;
+}
+
+export interface BroadcastPreviewRequest {
+  filter: BroadcastPreviewFilter;
+  category: BroadcastCategory;
+  message: string;
+  internalTitle?: string;
+  regionLabel?: string;
+  isAiDraft?: boolean;
+}
+
+export interface BroadcastPreviewResponse {
+  preview: BackendBroadcastPreview;
+  backendMode: boolean;
+}
+
+export interface BroadcastConfirmRequest {
+  preview_id: string;
+  idempotencyKey: string;
+  internalTitle?: string;
+  regionLabel?: string;
+  category?: BroadcastCategory;
+  messageBody?: string;
+  isAiDraft?: boolean;
+  aiDraftConfirmed?: boolean;
+}
+
+export interface BroadcastConfirmResponse {
+  batch: BroadcastBatchRecord;
+  backendBatch: BackendBroadcastBatch;
 }
 
 export class BroadcastServiceError extends Error {
@@ -140,16 +182,65 @@ export async function generateTemplate(
   }
 }
 
-export async function listBroadcastBatches(): Promise<BroadcastBatchRecord[]> {
+export async function listBroadcastBatchesWithMeta(): Promise<BroadcastListResponse> {
   try {
-    const { data } = await apiClient.get<{ batches: BroadcastBatchRecord[] }>(
-      "/broadcast"
-    );
-    return Array.isArray(data?.batches) ? data.batches : [];
+    const { data } = await apiClient.get<{
+      batches?: BroadcastBatchRecord[];
+      backendMode?: boolean;
+    }>("/broadcast");
+    return {
+      batches: Array.isArray(data?.batches) ? data.batches : [],
+      backendMode: Boolean(data?.backendMode),
+    };
   } catch (error: unknown) {
     throw toBroadcastServiceError(
       error,
       "Gagal memuat riwayat batch broadcast dari server."
+    );
+  }
+}
+
+export async function listBroadcastBatches(): Promise<BroadcastBatchRecord[]> {
+  const result = await listBroadcastBatchesWithMeta();
+  return result.batches;
+}
+
+export async function createBroadcastPreview(
+  input: BroadcastPreviewRequest
+): Promise<BroadcastPreviewResponse> {
+  try {
+    const { data } = await apiClient.post<BroadcastPreviewResponse>(
+      "/broadcast/preview",
+      input
+    );
+    return data;
+  } catch (error: unknown) {
+    throw toBroadcastServiceError(
+      error,
+      "Gagal menghitung preview target broadcast dari server."
+    );
+  }
+}
+
+export async function confirmBackendBroadcast(
+  input: BroadcastConfirmRequest
+): Promise<BroadcastConfirmResponse> {
+  try {
+    const { idempotencyKey, ...body } = input;
+    const { data } = await apiClient.post<BroadcastConfirmResponse>(
+      "/broadcast",
+      body,
+      {
+        headers: {
+          "Idempotency-Key": idempotencyKey,
+        },
+      }
+    );
+    return data;
+  } catch (error: unknown) {
+    throw toBroadcastServiceError(
+      error,
+      "Gagal mengirim batch broadcast ke backend."
     );
   }
 }
@@ -185,7 +276,7 @@ export async function pollBatchStatus(
   } catch (error: unknown) {
     throw toBroadcastServiceError(
       error,
-      "Gagal memperbarui status pengiriman dari gateway httpSMS."
+      "Gagal memperbarui status pengiriman dari gateway."
     );
   }
 }
