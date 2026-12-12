@@ -149,6 +149,8 @@ export const INITIAL_OPERATIONAL_BROADCAST_BATCHES: BroadcastBatchRecord[] = [
     ],
     gatewayMode: "simulation",
     isSimulated: false,
+    allowedKabupatenIds: ["kab-lumajang", "kab-malang"],
+    operatorId: "op-sim-lmj-01",
   },
   {
     id: "BATCH-SIM-001",
@@ -186,5 +188,7 @@ export const INITIAL_OPERATIONAL_BROADCAST_BATCHES: BroadcastBatchRecord[] = [
     ],
     gatewayMode: "simulation",
     isSimulated: false,
+    allowedKabupatenIds: ["kab-lumajang", "kab-malang"],
+    operatorId: "op-sim-lmj-01",
   },
 ];

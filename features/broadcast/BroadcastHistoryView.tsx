@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AmbientGlassBackdrop } from "@/components/ui/AmbientGlassBackdrop";
 import { ArrowUpRightIcon, CloseXIcon, RefreshSpinIcon, SosBeaconIcon } from "@/components/ui/Icons";
 import { Select } from "@/components/ui/Select";
 import { EmptyPanel } from "@/components/ui/StateViews";
 import {
+  dedupeBroadcastBatches,
   getFailedRecipientIds,
-  reconcileBroadcastBatches,
 } from "@/features/broadcast/broadcastEditorUtils";
 import { BroadcastBatchCard } from "@/features/broadcast/components/BroadcastBatchCard";
 import {
@@ -23,7 +23,7 @@ import type { BroadcastBatchRecord } from "@/types/cuak";
 const PAGE_SIZE = 4;
 
 export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean }) {
-  const { broadcastBatches, addBroadcastBatch, updateBroadcastBatch } =
+  const { broadcastBatches, updateBroadcastBatch, replaceBroadcastBatches } =
     useConsole();
   const [statusFilter, setStatusFilter] = useState<"all" | "has_failed" | "clean">(
     "all"
@@ -44,25 +44,11 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
   const [resending, setResending] = useState(false);
   const [resendError, setResendError] = useState<string | null>(null);
 
-  const batchesRef = useRef(broadcastBatches);
-  useEffect(() => {
-    batchesRef.current = broadcastBatches;
-  }, [broadcastBatches]);
-
   const applyServerBatches = useCallback(
     (serverBatches: BroadcastBatchRecord[]) => {
-      const { toUpdate, toAdd } = reconcileBroadcastBatches(
-        batchesRef.current,
-        serverBatches
-      );
-      for (const batch of toUpdate) {
-        updateBroadcastBatch(batch);
-      }
-      for (const batch of [...toAdd].reverse()) {
-        addBroadcastBatch(batch);
-      }
+      replaceBroadcastBatches(dedupeBroadcastBatches(serverBatches));
     },
-    [addBroadcastBatch, updateBroadcastBatch]
+    [replaceBroadcastBatches]
   );
 
   const syncFromServer = useCallback(async () => {

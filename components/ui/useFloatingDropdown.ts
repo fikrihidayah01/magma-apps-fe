@@ -11,6 +11,93 @@ import {
 
 const emptySubscribe = () => () => {};
 
+export interface FloatingTriggerRect {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+}
+
+export interface FloatingDropdownOptions {
+  align?: "left" | "right" | "stretch";
+  placement?: "down" | "up";
+  maxMenuHeight?: number;
+  minPreferredHeight?: number;
+}
+
+export function computeFloatingMenuStyle(
+  rect: FloatingTriggerRect,
+  viewport: { width: number; height: number },
+  options?: FloatingDropdownOptions
+): CSSProperties {
+  const align = options?.align ?? "left";
+  const placement = options?.placement ?? "down";
+  const maxMenuHeight = options?.maxMenuHeight ?? 256;
+  const minPreferredHeight = options?.minPreferredHeight ?? 200;
+  const gap = 6;
+  const viewportMargin = 8;
+
+  const spaceBelow = Math.max(
+    0,
+    viewport.height - rect.bottom - gap - viewportMargin
+  );
+  const spaceAbove = Math.max(0, rect.top - gap - viewportMargin);
+
+  let effectivePlacement = placement;
+  if (
+    placement === "down" &&
+    spaceBelow < minPreferredHeight &&
+    spaceAbove > spaceBelow
+  ) {
+    effectivePlacement = "up";
+  } else if (
+    placement === "up" &&
+    spaceAbove < minPreferredHeight &&
+    spaceBelow > spaceAbove
+  ) {
+    effectivePlacement = "down";
+  }
+
+  const baseStyle: CSSProperties = {
+    position: "fixed",
+    zIndex: 1200,
+    minWidth: rect.width,
+  };
+
+  if (effectivePlacement === "up") {
+    baseStyle.bottom = Math.max(
+      viewportMargin,
+      viewport.height - rect.top + gap
+    );
+    baseStyle.maxHeight = `${Math.round(
+      Math.min(maxMenuHeight, Math.max(44, spaceAbove))
+    )}px`;
+  } else {
+    baseStyle.top = Math.max(viewportMargin, rect.bottom + gap);
+    baseStyle.maxHeight = `${Math.round(
+      Math.min(maxMenuHeight, Math.max(44, spaceBelow))
+    )}px`;
+  }
+
+  if (align === "stretch") {
+    baseStyle.left = Math.max(viewportMargin, rect.left);
+    baseStyle.width = Math.min(
+      rect.width,
+      Math.max(0, viewport.width - viewportMargin * 2)
+    );
+  } else if (align === "right") {
+    baseStyle.right = Math.max(viewportMargin, viewport.width - rect.right);
+  } else {
+    baseStyle.left = Math.max(
+      viewportMargin,
+      Math.min(rect.left, viewport.width - rect.width - viewportMargin)
+    );
+  }
+
+  return baseStyle;
+}
+
 /**
  * Hydrates cleanly before portaling floating dropdown menus to document.body,
  * allowing CSS backdrop-filter blur to sample underlying cards and maps directly.
@@ -18,13 +105,12 @@ const emptySubscribe = () => () => {};
 export function useFloatingDropdown(
   triggerRef: RefObject<HTMLElement | null>,
   open: boolean,
-  options?: {
-    align?: "left" | "right" | "stretch";
-    placement?: "down" | "up";
-  }
+  options?: FloatingDropdownOptions
 ) {
   const align = options?.align ?? "left";
   const placement = options?.placement ?? "down";
+  const maxMenuHeight = options?.maxMenuHeight;
+  const minPreferredHeight = options?.minPreferredHeight;
   const isClient = useSyncExternalStore(
     emptySubscribe,
     () => true,
@@ -37,33 +123,14 @@ export function useFloatingDropdown(
     if (!trigger) return;
 
     const rect = trigger.getBoundingClientRect();
-    const gap = 6;
-    const baseStyle: CSSProperties = {
-      position: "fixed",
-      zIndex: 1200,
-      minWidth: rect.width,
-    };
-
-    if (placement === "up") {
-      baseStyle.bottom = Math.max(8, window.innerHeight - rect.top + gap);
-    } else {
-      baseStyle.top = Math.min(window.innerHeight - 64, rect.bottom + gap);
-    }
-
-    if (align === "stretch") {
-      baseStyle.left = rect.left;
-      baseStyle.width = rect.width;
-    } else if (align === "right") {
-      baseStyle.right = Math.max(8, window.innerWidth - rect.right);
-    } else {
-      baseStyle.left = Math.max(
-        8,
-        Math.min(rect.left, window.innerWidth - rect.width - 8)
-      );
-    }
-
-    setFloatingStyle(baseStyle);
-  }, [align, placement, triggerRef]);
+    setFloatingStyle(
+      computeFloatingMenuStyle(
+        rect,
+        { width: window.innerWidth, height: window.innerHeight },
+        { align, placement, maxMenuHeight, minPreferredHeight }
+      )
+    );
+  }, [align, maxMenuHeight, minPreferredHeight, placement, triggerRef]);
 
   useEffect(() => {
     if (!open) return;

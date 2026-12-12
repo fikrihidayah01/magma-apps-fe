@@ -10,6 +10,10 @@ import {
   type ReactNode,
 } from "react";
 import {
+  dedupeBroadcastBatches,
+  filterBroadcastBatchesForOperator,
+} from "@/features/broadcast/broadcastEditorUtils";
+import {
   INITIAL_OPERATIONAL_BROADCAST_BATCHES,
   OPERATIONAL_FAMILY_CIRCLES,
   OPERATIONAL_MAGMA_HAZARDS,
@@ -63,6 +67,7 @@ interface ConsoleContextValue {
   broadcastBatches: BroadcastBatchRecord[];
   addBroadcastBatch: (batch: BroadcastBatchRecord) => void;
   updateBroadcastBatch: (batch: BroadcastBatchRecord) => void;
+  replaceBroadcastBatches: (batches: BroadcastBatchRecord[]) => void;
   activeRegionLabel: string;
 }
 
@@ -103,7 +108,11 @@ export function ConsoleProvider({
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState<number>(0);
   const [broadcastBatches, setBroadcastBatches] = useState<BroadcastBatchRecord[]>(
-    INITIAL_OPERATIONAL_BROADCAST_BATCHES
+    () =>
+      filterBroadcastBatchesForOperator(
+        INITIAL_OPERATIONAL_BROADCAST_BATCHES,
+        operator
+      )
   );
 
   useEffect(() => {
@@ -170,7 +179,10 @@ export function ConsoleProvider({
   }, []);
 
   const addBroadcastBatch = useCallback((batch: BroadcastBatchRecord) => {
-    setBroadcastBatches((prev) => [batch, ...prev]);
+    setBroadcastBatches((prev) => [
+      batch,
+      ...prev.filter((item) => item.id !== batch.id),
+    ]);
   }, []);
 
   const updateBroadcastBatch = useCallback((updated: BroadcastBatchRecord) => {
@@ -178,6 +190,18 @@ export function ConsoleProvider({
       prev.map((item) => (item.id === updated.id ? updated : item))
     );
   }, []);
+
+  const replaceBroadcastBatches = useCallback(
+    (batches: BroadcastBatchRecord[]) => {
+      setBroadcastBatches(
+        filterBroadcastBatchesForOperator(
+          dedupeBroadcastBatches(batches),
+          operator
+        )
+      );
+    },
+    [operator]
+  );
 
   const scopedMembers = useMemo(
     () =>
@@ -312,6 +336,7 @@ export function ConsoleProvider({
       broadcastBatches,
       addBroadcastBatch,
       updateBroadcastBatch,
+      replaceBroadcastBatches,
       activeRegionLabel,
     }),
     [
@@ -334,6 +359,7 @@ export function ConsoleProvider({
       broadcastBatches,
       addBroadcastBatch,
       updateBroadcastBatch,
+      replaceBroadcastBatches,
       activeRegionLabel,
     ]
   );

@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { BroadcastWaveIcon, RefreshSpinIcon, SosBeaconIcon } from "@/components/ui/Icons";
 import { Select } from "@/components/ui/Select";
 import {
@@ -17,6 +16,8 @@ import type {
 } from "@/types/cuak";
 
 export interface BroadcastEditorSectionProps {
+  modeTab: "manual" | "ai";
+  onChangeModeTab: (tab: "manual" | "ai") => void;
   draft: EditorDraftState;
   readiness: ClientTemplateReadiness;
   generating: boolean;
@@ -36,6 +37,8 @@ export interface BroadcastEditorSectionProps {
 }
 
 export function BroadcastEditorSection({
+  modeTab,
+  onChangeModeTab,
   draft,
   readiness,
   generating,
@@ -53,7 +56,6 @@ export function BroadcastEditorSection({
   onChangeBody,
   onOpenReview,
 }: BroadcastEditorSectionProps) {
-  const [modeTab, setModeTab] = useState<"manual" | "ai">("manual");
   const isGenerateDisabled = generating || !readiness.ready;
 
   return (
@@ -64,7 +66,7 @@ export function BroadcastEditorSection({
 
       <AiTemplateGeneratorBar
         modeTab={modeTab}
-        onChangeModeTab={setModeTab}
+        onChangeModeTab={onChangeModeTab}
         selectedCategory={draft.category}
         readiness={readiness}
         isAiDraft={draft.isAiDraft}
@@ -133,7 +135,15 @@ export function BroadcastEditorSection({
                     : "Generate Draft AI"}
               </span>
             </button>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSwitchToManualTemplate(draft.category)}
+              className="cuak-liquid-btn inline-flex min-h-11 shrink-0 items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-navy hover:text-primary-strong"
+            >
+              <span>Terapkan Template Dasar</span>
+            </button>
+          )}
         </div>
       </div>
 

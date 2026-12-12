@@ -101,7 +101,7 @@ export function AiTemplateGeneratorBar({
                 Template Manual Operator
               </span>
               <p className="text-[11px] text-muted">
-                Pilih kategori pada dropdown Kategori Pesan di bawah lalu sunting judul dan isi pesan SMS secara langsung.
+                Pilih kategori pada dropdown Kategori Pesan di bawah untuk memuat template dasar otomatis (selama teks belum diubah), atau klik Terapkan Template Dasar untuk memuat ulang template kategori aktif.
               </p>
             </div>
             {!isAiDraft ? (
@@ -209,5 +209,3 @@ export function AiTemplateGeneratorBar({
     </div>
   );
 }
-
-export { BroadcastEditorSection } from "@/features/broadcast/components/BroadcastEditorSection";

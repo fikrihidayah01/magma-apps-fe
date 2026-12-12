@@ -1,42 +1,35 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AmbientGlassBackdrop } from "@/components/ui/AmbientGlassBackdrop";
 import { ArrowUpRightIcon } from "@/components/ui/Icons";
 import { RegionScopeControls } from "@/components/ui/RegionScopeControls";
 import {
   analyzeBroadcastTargets,
-  applyAiTemplateToDraft,
   applyManualTemplateToDraft,
-  buildAiScopePayload,
   computeSmsSegments,
   createClientRequestId,
   evaluateClientTemplateReadiness,
+  selectCategoryForManualOrAiDraft,
   type EditorDraftState,
 } from "@/features/broadcast/broadcastEditorUtils";
 import { AiEvacuationAnalysisPanel } from "@/features/broadcast/components/AiEvacuationAnalysisPanel";
-import { BroadcastEditorSection } from "@/features/broadcast/components/AiTemplateGeneratorBar";
 import { LatestBatchSummaryCard } from "@/features/broadcast/components/BroadcastBatchCard";
 import {
   BroadcastConfirmModal,
   BroadcastTargetPreviewSection,
 } from "@/features/broadcast/components/BroadcastConfirmModal";
+import { BroadcastEditorSection } from "@/features/broadcast/components/BroadcastEditorSection";
 import {
-  analyzeEvacuation,
-  generateTemplate,
+  listBroadcastBatches,
   sendBroadcast,
   toBroadcastServiceError,
-  type AiAnalyzeKnowledgeSummary,
 } from "@/features/broadcast/services/broadcastAiService";
+import { useBroadcastAiState } from "@/features/broadcast/useBroadcastAiState";
 import { useConsole } from "@/features/console/ConsoleContext";
 import { OPERATIONAL_BROADCAST_TEMPLATES } from "@/lib/data/operatorDataset";
-import type {
-  AiBroadcastTemplateResult,
-  AiEvacuationAnalysisResult,
-  BroadcastBatchRecord,
-  BroadcastCategory,
-} from "@/types/cuak";
+import type { BroadcastBatchRecord, BroadcastCategory } from "@/types/cuak";
 
 export function BroadcastView() {
   const {
@@ -47,6 +40,7 @@ export function BroadcastView() {
     broadcastBatches,
     addBroadcastBatch,
     updateBroadcastBatch,
+    replaceBroadcastBatches,
   } = useConsole();
 
   const [includeStaleGps, setIncludeStaleGps] = useState(false);
@@ -57,6 +51,24 @@ export function BroadcastView() {
     isAiDraft: false,
     aiDraftConfirmed: false,
   }));
+
+  useEffect(() => {
+    let cancelled = false;
+    async function syncBatches() {
+      try {
+        const serverBatches = await listBroadcastBatches();
+        if (!cancelled) {
+          replaceBroadcastBatches(serverBatches);
+        }
+      } catch {
+        // Pertahankan batch terfilter lokal jika sinkronisasi awal gagal.
+      }
+    }
+    void syncBatches();
+    return () => {
+      cancelled = true;
+    };
+  }, [replaceBroadcastBatches]);
 
   const targetAnalysis = useMemo(
     () => analyzeBroadcastTargets(uniqueFilteredMembers, includeStaleGps),
@@ -86,23 +98,6 @@ export function BroadcastView() {
     broadcastBatches[0]?.id ?? null
   );
 
-  const [analyzingAi, setAnalyzingAi] = useState(false);
-  const [analysisUi, setAnalysisUi] = useState<{
-    scopeKey: string;
-    result: AiEvacuationAnalysisResult | null;
-    knowledgeSummary: AiAnalyzeKnowledgeSummary | null;
-    error: string | null;
-  } | null>(null);
-
-  const [generatingTemplate, setGeneratingTemplate] = useState(false);
-  const [lastAiTemplate, setLastAiTemplate] = useState<AiBroadcastTemplateResult | null>(null);
-  const [templateFeedback, setTemplateFeedback] = useState<{
-    scopeKey: string;
-    category: BroadcastCategory;
-    missingFields: string[] | null;
-    error: string | null;
-  } | null>(null);
-
   const templateReadiness = useMemo(
     () =>
       evaluateClientTemplateReadiness({
@@ -112,11 +107,39 @@ export function BroadcastView() {
         kabupatenId: filter.kabupatenId,
         kecamatanId: filter.kecamatanId,
       }),
-    [draft.category, uniqueFilteredMembers.length, operator.allowedKabupatenIds, filter.kabupatenId, filter.kecamatanId]
+    [
+      draft.category,
+      uniqueFilteredMembers.length,
+      operator.allowedKabupatenIds,
+      filter.kabupatenId,
+      filter.kecamatanId,
+    ]
   );
 
+  const {
+    modeTab,
+    handleChangeModeTab,
+    analyzingAi,
+    scopedAnalysis,
+    generatingTemplate,
+    lastAiTemplate,
+    scopedFeedback,
+    resetTemplateFeedback,
+    handleAnalyzeSituation,
+    handleGenerateAiTemplate,
+  } = useBroadcastAiState({
+    filter,
+    aiScopeKey,
+    draft,
+    setDraft,
+    templateReadiness,
+  });
+
   const latestBatch = useMemo(
-    () => broadcastBatches.find((b) => b.id === latestBatchId) ?? broadcastBatches[0] ?? null,
+    () =>
+      broadcastBatches.find((b) => b.id === latestBatchId) ??
+      broadcastBatches[0] ??
+      null,
     [broadcastBatches, latestBatchId]
   );
 
@@ -136,12 +159,6 @@ export function BroadcastView() {
     trimmedMessage.length >= 10 &&
     !submitting;
 
-  const scopedAnalysis = analysisUi?.scopeKey === aiScopeKey ? analysisUi : null;
-  const scopedFeedback =
-    templateFeedback?.scopeKey === aiScopeKey && templateFeedback.category === draft.category
-      ? templateFeedback
-      : null;
-
   function upsertBatchInContext(batch: BroadcastBatchRecord) {
     if (broadcastBatches.some((item) => item.id === batch.id)) {
       updateBroadcastBatch(batch);
@@ -151,71 +168,21 @@ export function BroadcastView() {
     setLatestBatchId(batch.id);
   }
 
-  async function handleAnalyzeSituation() {
-    if (analyzingAi) return;
-    setAnalyzingAi(true);
-    setAnalysisUi((prev) =>
-      prev?.scopeKey === aiScopeKey ? { ...prev, error: null } : null
-    );
-    try {
-      const response = await analyzeEvacuation(buildAiScopePayload(filter));
-      setAnalysisUi({
-        scopeKey: aiScopeKey,
-        result: response.analysis,
-        knowledgeSummary: response.knowledgeSummary,
-        error: null,
-      });
-    } catch (error: unknown) {
-      const normalized = toBroadcastServiceError(error, "Gagal menjalankan analisis situasi AI.");
-      setAnalysisUi({
-        scopeKey: aiScopeKey,
-        result: null,
-        knowledgeSummary: null,
-        error: normalized.message,
-      });
-    } finally {
-      setAnalyzingAi(false);
-    }
-  }
-
-  async function handleGenerateAiTemplate() {
-    if (generatingTemplate || !templateReadiness.ready) return;
-    setGeneratingTemplate(true);
-    setTemplateFeedback(null);
-    setDraft((prev) => ({ ...prev, aiDraftConfirmed: false }));
-
-    try {
-      const { template } = await generateTemplate({
-        ...buildAiScopePayload(filter),
-        category: draft.category,
-      });
-      setLastAiTemplate(template);
-      setDraft(applyAiTemplateToDraft(template));
-    } catch (error: unknown) {
-      const normalized = toBroadcastServiceError(error, "Gagal membuat draft template AI.");
-      setTemplateFeedback({
-        scopeKey: aiScopeKey,
-        category: draft.category,
-        missingFields:
-          normalized.status === 422 && normalized.missingFields?.length
-            ? normalized.missingFields
-            : null,
-        error: normalized.message,
-      });
-    } finally {
-      setGeneratingTemplate(false);
-    }
-  }
-
   function handleSwitchManualTemplate(category: BroadcastCategory) {
-    setTemplateFeedback(null);
-    setLastAiTemplate(null);
+    resetTemplateFeedback(true);
     setDraft(applyManualTemplateToDraft(category, OPERATIONAL_BROADCAST_TEMPLATES));
   }
 
   function handleSelectCategory(category: BroadcastCategory) {
-    setTemplateFeedback(null);
-    setDraft((prev) => ({ ...prev, category, aiDraftConfirmed: false }));
+    resetTemplateFeedback(false);
+    setDraft((prev) =>
+      selectCategoryForManualOrAiDraft(
+        prev,
+        category,
+        modeTab,
+        OPERATIONAL_BROADCAST_TEMPLATES
+      )
+    );
   }
 
   async function handleConfirmSend() {
@@ -329,6 +296,8 @@ export function BroadcastView() {
         />
 
         <BroadcastEditorSection
+          modeTab={modeTab}
+          onChangeModeTab={handleChangeModeTab}
           draft={draft}
           readiness={templateReadiness}
           generating={generatingTemplate}

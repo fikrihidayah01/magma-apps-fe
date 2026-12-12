@@ -35,7 +35,7 @@ async function AuthenticatedConsoleGate({
   }
 
   return (
-    <ConsoleProvider operator={session}>
+    <ConsoleProvider key={session.id} operator={session}>
       <ConsoleShell>{children}</ConsoleShell>
     </ConsoleProvider>
   );
