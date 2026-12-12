@@ -34,7 +34,7 @@ export function VolcanoDetailCard({
     return (
       <section
         aria-label="Detail laporan gunung api MAGMA"
-        className="rounded-lg border border-border bg-surface p-4"
+        className="cuak-glass-card p-4"
       >
         <h2 className="text-sm font-bold text-navy">
           Detail Aktivitas &amp; Letusan Gunung Api (VAR / VEN)
@@ -55,7 +55,7 @@ export function VolcanoDetailCard({
   return (
     <section
       aria-label="Detail laporan gunung api MAGMA"
-      className="rounded-lg border border-border bg-surface p-4"
+      className="cuak-glass-card p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>

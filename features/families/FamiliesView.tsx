@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { ArrowUpRightIcon } from "@/components/ui/Icons";
+import { RegionScopeControls } from "@/components/ui/RegionScopeControls";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { EmptyPanel } from "@/components/ui/StateViews";
 import { SafetyStatusBadge } from "@/components/ui/StatusBadges";
@@ -15,6 +17,13 @@ import {
 type FamilyStatusFilter = "all" | "sos" | "unconfirmed" | "safe" | "stale";
 
 const PAGE_SIZE = 4;
+
+const GLASS_TABLE_WRAPPER =
+  "cuak-liquid-glass-sub overflow-hidden rounded-xl border border-white/85 shadow-[0_6px_18px_-6px_rgba(17,26,74,0.10),inset_0_1px_0_rgba(255,255,255,0.92)]";
+const GLASS_THEAD_ROW =
+  "bg-white/60 text-xs font-semibold text-navy backdrop-blur-md [&>th]:border-b [&>th]:border-r [&>th]:border-navy/[0.08] [&>th]:px-3.5 [&>th]:py-2.5 [&>th:last-child]:border-r-0";
+const GLASS_TBODY =
+  "bg-white/25 [&>tr>td]:border-b [&>tr>td]:border-r [&>tr>td]:border-navy/[0.07] [&>tr>td]:px-3.5 [&>tr>td]:py-3 [&>tr>td:last-child]:border-r-0 [&>tr:last-child>td]:border-b-0";
 
 export function FamiliesView({
   initialStatus = "all",
@@ -81,7 +90,17 @@ export function FamiliesView({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="relative space-y-6">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+      >
+        <div className="absolute -top-24 left-1/4 h-96 w-96 rounded-full bg-sky-300/20 blur-3xl" />
+        <div className="absolute top-40 right-12 h-80 w-80 rounded-full bg-orange-300/15 blur-3xl" />
+        <div className="absolute bottom-16 left-1/3 h-96 w-96 rounded-full bg-emerald-300/15 blur-3xl" />
+        <div className="absolute right-1/4 bottom-0 h-72 w-72 rounded-full bg-indigo-300/15 blur-3xl" />
+      </div>
+
       <div>
         <h1 className="text-2xl font-bold text-navy">
           Monitoring Family Circle
@@ -92,9 +111,9 @@ export function FamiliesView({
       </div>
 
       {/* Filters */}
-      <section className="rounded-lg border border-border bg-surface p-4">
-        <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-          <div className="flex-1">
+      <section className="cuak-liquid-glass relative z-20 p-4 sm:p-5">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-end">
+          <div className="min-w-0 flex-1">
             <label
               htmlFor="family-search"
               className="block text-xs font-semibold text-navy"
@@ -110,11 +129,19 @@ export function FamiliesView({
                 setCurrentPage(1);
               }}
               placeholder="Contoh: FC-LMJ-01 atau Pronojiwo"
-              className="mt-1 min-h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm text-navy placeholder:text-muted"
+              className="cuak-glass-input mt-1 min-h-11 w-full px-3.5 text-sm text-navy placeholder:text-muted"
             />
           </div>
 
-          <div>
+          <RegionScopeControls
+            idPrefix="families"
+            variant="glass"
+            layout="row"
+            showLabels
+            onChange={() => setCurrentPage(1)}
+          />
+
+          <div className="w-full sm:w-60 xl:w-56">
             <label
               htmlFor="family-status-filter"
               className="block text-xs font-semibold text-navy"
@@ -129,7 +156,8 @@ export function FamiliesView({
                 setStatusFilter(value);
                 setCurrentPage(1);
               }}
-              className="mt-1 w-full md:w-60"
+              variant="glass"
+              className="mt-1 w-full"
             />
           </div>
         </div>
@@ -137,6 +165,7 @@ export function FamiliesView({
 
       {paginated.length === 0 ? (
         <EmptyPanel
+          variant="glass"
           title="Tidak ada Family Circle yang cocok"
           description="Ubah kata kunci pencarian, status filter, atau reset filter wilayah global."
           actionLabel="Reset Semua Filter"
@@ -148,75 +177,92 @@ export function FamiliesView({
           }}
         />
       ) : (
-        <section className="rounded-lg border border-border bg-surface p-5">
-          <div className="overflow-x-auto">
-            <table className="min-w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-border text-xs font-semibold text-navy">
-                  <th className="py-2.5 pr-4">Family Circle</th>
-                  <th className="px-3 py-2.5">Status Keluarga</th>
-                  <th className="px-3 py-2.5">Terpantau</th>
-                  <th className="px-3 py-2.5 text-status-sos">SOS</th>
-                  <th className="px-3 py-2.5 text-status-warn">Belum</th>
-                  <th className="px-3 py-2.5 text-status-safe">Aman</th>
-                  <th className="px-3 py-2.5 text-status-stale">GPS Basi</th>
-                  <th className="px-3 py-2.5">Update Terakhir</th>
-                  <th className="py-2.5 pl-3 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {paginated.map((entry) => (
-                  <tr key={entry.circle.id} className="hover:bg-canvas">
-                    <td className="py-3 pr-4">
-                      <p className="font-semibold text-navy">{entry.circle.name}</p>
-                      <p className="font-mono text-xs text-muted">
-                        {entry.circle.code} ({entry.circle.homeKecamatanName})
-                      </p>
-                      {entry.circle.hasOutOfScopeMembers ? (
-                        <p className="mt-1 text-[11px] font-semibold text-status-warn">
-                          Sebagian anggota di luar cakupan izin (tidak dapat dianggap aman penuh).
-                        </p>
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-3">
-                      <SafetyStatusBadge status={entry.derivedStatus} />
-                    </td>
-                    <td className="px-3 py-3 font-mono text-xs tabular-nums">
-                      {entry.visibleMembers.length} anggota
-                    </td>
-                    <td className="px-3 py-3 font-mono font-bold tabular-nums text-status-sos">
-                      {entry.sosCount}
-                    </td>
-                    <td className="px-3 py-3 font-mono font-semibold tabular-nums text-status-warn">
-                      {entry.unconfirmedCount}
-                    </td>
-                    <td className="px-3 py-3 font-mono font-semibold tabular-nums text-status-safe">
-                      {entry.safeCount}
-                    </td>
-                    <td className="px-3 py-3 font-mono tabular-nums text-status-stale">
-                      {entry.staleCount}
-                    </td>
-                    <td className="px-3 py-3 font-mono text-xs text-muted">
-                      {formatTimeWib(
-                        getLatestTimestamp(entry.circle, entry.visibleMembers)
-                      )}
-                    </td>
-                    <td className="py-3 pl-3 text-right">
-                      <Link
-                        href={`/families/${entry.circle.id}`}
-                        className="inline-flex min-h-11 items-center rounded-lg border border-border px-3 text-xs font-semibold text-navy hover:border-primary-strong hover:text-primary-strong"
-                      >
-                        Detail Anggota
-                      </Link>
-                    </td>
+        <section className="cuak-liquid-glass p-4 sm:p-5">
+          <div className={GLASS_TABLE_WRAPPER}>
+            <div className="overflow-x-auto">
+              <table className="min-w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className={GLASS_THEAD_ROW}>
+                    <th>Family Circle</th>
+                    <th>Status Keluarga</th>
+                    <th>Terpantau</th>
+                    <th className="text-status-sos">SOS</th>
+                    <th className="text-status-warn">Belum</th>
+                    <th className="text-status-safe">Aman</th>
+                    <th className="text-status-stale">GPS Basi</th>
+                    <th>Update Terakhir</th>
+                    <th className="text-right">Aksi</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className={GLASS_TBODY}>
+                  {paginated.map((entry) => {
+                    const isSos = entry.derivedStatus === "sos";
+                    return (
+                      <tr
+                        key={entry.circle.id}
+                        className={
+                          isSos
+                            ? "bg-status-sos-soft/45 transition hover:bg-status-sos-soft/65"
+                            : "transition hover:bg-white/55"
+                        }
+                      >
+                        <td>
+                          <p className="font-semibold text-navy">{entry.circle.name}</p>
+                          <p className="font-mono text-xs text-muted">
+                            {entry.circle.code} ({entry.circle.homeKecamatanName})
+                          </p>
+                          {entry.circle.hasOutOfScopeMembers ? (
+                            <p className="mt-1 text-[11px] font-semibold text-status-warn">
+                              Sebagian anggota di luar cakupan izin (tidak dapat dianggap aman penuh).
+                            </p>
+                          ) : null}
+                        </td>
+                        <td>
+                          <SafetyStatusBadge status={entry.derivedStatus} />
+                        </td>
+                        <td className="font-mono text-xs tabular-nums">
+                          {entry.visibleMembers.length} anggota
+                        </td>
+                        <td className="font-mono font-bold tabular-nums text-status-sos">
+                          {entry.sosCount}
+                        </td>
+                        <td className="font-mono font-semibold tabular-nums text-status-warn">
+                          {entry.unconfirmedCount}
+                        </td>
+                        <td className="font-mono font-semibold tabular-nums text-status-safe">
+                          {entry.safeCount}
+                        </td>
+                        <td className="font-mono tabular-nums text-status-stale">
+                          {entry.staleCount}
+                        </td>
+                        <td className="font-mono text-xs text-muted">
+                          {formatTimeWib(
+                            getLatestTimestamp(entry.circle, entry.visibleMembers)
+                          )}
+                        </td>
+                        <td className="text-right">
+                          <Link
+                            href={`/families/${entry.circle.id}`}
+                            className={`inline-flex min-h-10 items-center gap-1.5 px-3.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-navy ${
+                              isSos
+                                ? "cuak-liquid-btn-sos text-status-sos"
+                                : "cuak-liquid-btn text-navy hover:text-primary-strong"
+                            }`}
+                          >
+                            <span>Detail Anggota</span>
+                            <ArrowUpRightIcon className="h-3.5 w-3.5 shrink-0" />
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* Pagination */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-xs text-muted">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-navy/[0.08] pt-4 text-xs text-muted">
             <span>
               Halaman {safePage} dari {totalPages} ({sortedAndFiltered.length} Family Circle)
             </span>
@@ -225,7 +271,7 @@ export function FamiliesView({
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="inline-flex min-h-11 items-center rounded-lg border border-border px-3 font-semibold text-navy hover:border-navy disabled:opacity-50"
+                className="cuak-liquid-btn inline-flex min-h-10 items-center px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
               >
                 Sebelumnya
               </button>
@@ -235,7 +281,7 @@ export function FamiliesView({
                 onClick={() =>
                   setCurrentPage((p) => Math.min(totalPages, p + 1))
                 }
-                className="inline-flex min-h-11 items-center rounded-lg border border-border px-3 font-semibold text-navy hover:border-navy disabled:opacity-50"
+                className="cuak-liquid-btn inline-flex min-h-10 items-center px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
               >
                 Berikutnya
               </button>

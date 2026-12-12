@@ -56,12 +56,12 @@ export function BroadcastConfirmModal({
   const confirmDisabled = submitting || (isAiDraft && !aiDraftConfirmed);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-obsidian/50 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-obsidian/45 p-4 backdrop-blur-xs">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-broadcast-title"
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-border bg-surface p-6 shadow-lg"
+        className="cuak-glass-panel max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <h2 id="confirm-broadcast-title" className="text-lg font-bold text-navy">
@@ -72,13 +72,13 @@ export function BroadcastConfirmModal({
             disabled={submitting}
             aria-label="Tutup dialog konfirmasi"
             onClick={onClose}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border text-ink hover:bg-canvas disabled:opacity-50"
+            className="cuak-liquid-btn inline-flex h-10 w-10 items-center justify-center text-ink hover:text-navy disabled:opacity-50"
           >
             <CloseXIcon />
           </button>
         </div>
 
-        <dl className="mt-4 space-y-2 rounded-lg border border-border bg-canvas p-4 text-xs">
+        <dl className="cuak-liquid-glass-sub mt-4 space-y-2 p-4 text-xs">
           <div className="flex justify-between gap-2">
             <dt className="text-muted">Cakupan Wilayah:</dt>
             <dd className="text-right font-semibold text-navy">
@@ -105,7 +105,7 @@ export function BroadcastConfirmModal({
           </div>
         </dl>
 
-        <div className="mt-4 rounded-lg border border-border bg-surface p-3">
+        <div className="cuak-glass-inset mt-4 rounded-xl p-3.5">
           <p className="text-[11px] font-semibold text-muted">
             Pratinjau Isi SMS:
           </p>
@@ -113,7 +113,7 @@ export function BroadcastConfirmModal({
         </div>
 
         {isAiDraft ? (
-          <label className="mt-4 flex min-h-11 items-start gap-2.5 rounded-lg border border-primary-strong/30 bg-primary-soft p-3 text-xs text-navy">
+          <label className="cuak-liquid-glass-sub cuak-glass-tone-high mt-4 flex min-h-11 cursor-pointer items-start gap-2.5 p-3 text-xs text-navy">
             <input
               type="checkbox"
               checked={aiDraftConfirmed}
@@ -129,7 +129,7 @@ export function BroadcastConfirmModal({
         {submitError ? (
           <div
             role="alert"
-            className="mt-3 flex items-start gap-2 rounded-lg border border-status-sos/30 bg-status-sos-soft p-3 text-xs font-semibold text-status-sos"
+            className="cuak-liquid-glass-sub cuak-glass-tone-critical mt-3 flex items-start gap-2 p-3 text-xs font-semibold text-status-sos"
           >
             <SosBeaconIcon className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{submitError}</span>
@@ -141,7 +141,7 @@ export function BroadcastConfirmModal({
             type="button"
             disabled={submitting}
             onClick={onClose}
-            className="min-h-11 rounded-lg border border-border bg-surface px-4 py-2 text-sm font-semibold text-navy hover:border-navy disabled:opacity-50"
+            className="cuak-liquid-btn min-h-11 px-4 py-2 text-sm font-semibold text-navy hover:text-primary-strong disabled:opacity-50"
           >
             Batal (Esc)
           </button>
@@ -149,7 +149,7 @@ export function BroadcastConfirmModal({
             type="button"
             disabled={confirmDisabled}
             onClick={onConfirmSend}
-            className="min-h-11 rounded-lg bg-status-sos px-5 py-2 text-sm font-semibold text-white hover:bg-navy disabled:opacity-60"
+            className="cuak-liquid-btn-sos min-h-11 px-5 py-2 text-sm font-bold text-status-sos disabled:opacity-60"
           >
             {submitting
               ? "Mengirim Batch SMS..."
@@ -175,19 +175,19 @@ export function BroadcastTargetPreviewSection({
   const summaryRows = getTargetSummaryRows(targetAnalysis);
 
   return (
-    <section className="space-y-4 rounded-lg border border-border bg-surface p-5 lg:col-span-2">
+    <section className="cuak-liquid-glass space-y-4 p-5 lg:col-span-2">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-bold text-navy">1. Preview Target GPS</h2>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-lg border border-border bg-canvas p-3">
+        <div className="cuak-liquid-glass-sub p-3">
           <p className="text-xs text-muted">Pengguna Unik Wilayah</p>
           <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-navy">
             {targetAnalysis.totalAreaUsers}
           </p>
         </div>
-        <div className="rounded-lg border border-primary-strong/25 bg-primary-soft p-3">
+        <div className="cuak-liquid-glass-sub cuak-glass-tone-high p-3">
           <p className="text-xs font-semibold text-primary-strong">Nomor Valid Unik</p>
           <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-primary-strong">
             {targetAnalysis.validUniqueTargets.length}
@@ -195,7 +195,7 @@ export function BroadcastTargetPreviewSection({
         </div>
       </div>
 
-      <dl className="space-y-2 rounded-lg border border-border bg-canvas p-3 text-xs">
+      <dl className="cuak-glass-inset space-y-2 rounded-xl p-3 text-xs">
         {summaryRows.map((row) => (
           <div key={row.label} className="flex justify-between gap-2">
             <dt className="text-muted">{row.label}</dt>
@@ -204,7 +204,7 @@ export function BroadcastTargetPreviewSection({
         ))}
       </dl>
 
-      <label className="flex min-h-11 items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-xs text-ink">
+      <label className="cuak-liquid-glass-sub flex min-h-11 cursor-pointer items-start gap-2.5 p-3 text-xs text-ink">
         <input
           type="checkbox"
           checked={includeStaleGps}
@@ -221,15 +221,15 @@ export function BroadcastTargetPreviewSection({
           Daftar Penerima Tersamarkan ({targetAnalysis.validUniqueTargets.length})
         </p>
         {targetAnalysis.validUniqueTargets.length === 0 ? (
-          <p className="mt-2 rounded-lg border border-border bg-canvas p-3 text-xs text-muted">
+          <p className="cuak-glass-inset mt-2 rounded-xl p-3 text-xs text-muted">
             Tidak ada penerima valid untuk kriteria filter saat ini. Ubah filter wilayah atau aktifkan opsi GPS basi bila diperlukan.
           </p>
         ) : (
-          <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto pr-1">
+          <ul className="cuak-scroll mt-2 max-h-60 space-y-2 overflow-y-auto pr-1">
             {targetAnalysis.validUniqueTargets.map((member) => (
               <li
                 key={member.userId}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-canvas px-3 py-2 text-xs"
+                className="cuak-liquid-glass-sub flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
               >
                 <div>
                   <p className="font-semibold text-navy">{member.displayName}</p>

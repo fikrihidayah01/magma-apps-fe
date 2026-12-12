@@ -120,10 +120,23 @@ export function createHazardMarkerIcon(hazard: MagmaHazardRecord, isSelected: bo
   return L.divIcon({ html: root, className: "cuak-div-icon", iconSize: [0, 0], iconAnchor: [0, 0], popupAnchor: [0, -20] });
 }
 
+function createMemberPersonSvg(fill: string): SVGElement {
+  const svg = makeSvgNode("svg", {
+    viewBox: "0 0 24 24",
+    width: "28",
+    height: "28",
+    "aria-hidden": "true",
+    style: "filter: drop-shadow(0 2px 4px rgba(17, 26, 74, 0.28));",
+  });
+  svg.appendChild(makeSvgNode("circle", { cx: "12", cy: "4.6", r: "2.4", fill, stroke: "#ffffff", "stroke-width": "2.2", "paint-order": "stroke" }));
+  svg.appendChild(makeSvgNode("path", { d: "M9 8.4C7 8.4 5.8 9.8 5.8 11.6V14.8C5.8 15.5 6.3 16 7 16C7.7 16 8.2 15.5 8.2 14.8V11.8H8.8V20.6C8.8 21.4 9.4 22 10.2 22C11 22 11.6 21.4 11.6 20.6V15.6H12.4V20.6C12.4 21.4 13 22 13.8 22C14.6 22 15.2 21.4 15.2 20.6V11.8H15.8V14.8C15.8 15.5 16.3 16 17 16C17.7 16 18.2 15.5 18.2 14.8V11.6C18.2 9.8 17 8.4 15 8.4H9Z", fill, stroke: "#ffffff", "stroke-width": "2.2", "stroke-linejoin": "round", "paint-order": "stroke" }));
+  return svg;
+}
+
 export function createMemberMarkerIcon(member: FamilyMemberRecord, isSelected: boolean): L.DivIcon {
   const fill = member.safetyStatus === "sos" ? "#b91c1c" : member.safetyStatus === "safe" ? "#167e6c" : "#b45309";
   const glyph = member.safetyStatus === "sos" ? "!" : member.safetyStatus === "safe" ? "A" : "?";
-  const root = makeEl("div", { position: "relative", width: "36px", height: "36px", display: "flex", alignItems: "center", justifyContent: "center" });
+  const root = makeEl("div", { position: "relative", width: "38px", height: "38px", display: "flex", alignItems: "center", justifyContent: "center" });
 
   if (member.location.freshness === "stale") {
     root.appendChild(makeEl("span", { position: "absolute", inset: "0px", borderRadius: "9999px", border: "2px dashed #475569" }));
@@ -131,25 +144,32 @@ export function createMemberMarkerIcon(member: FamilyMemberRecord, isSelected: b
   if (isSelected) {
     root.appendChild(makeEl("span", { position: "absolute", inset: "2px", borderRadius: "9999px", border: "2.5px solid #111a4a" }));
   }
+  root.appendChild(createMemberPersonSvg(fill));
   root.appendChild(
-    makeEl("span", {
-      position: "relative",
-      width: "24px",
-      height: "24px",
-      borderRadius: "9999px",
-      backgroundColor: fill,
-      border: "2px solid #ffffff",
-      color: "#ffffff",
-      fontSize: "12px",
-      fontWeight: "700",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      boxShadow: "0 1px 4px rgba(17, 26, 74, 0.25)",
-    }, glyph)
+    makeEl(
+      "span",
+      {
+        position: "absolute",
+        top: "1px",
+        right: "1px",
+        width: "13px",
+        height: "13px",
+        borderRadius: "9999px",
+        backgroundColor: "#ffffff",
+        border: `1.5px solid ${fill}`,
+        color: fill,
+        fontSize: "9px",
+        fontWeight: "800",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        lineHeight: "1",
+      },
+      glyph
+    )
   );
 
-  return L.divIcon({ html: root, className: "cuak-div-icon", iconSize: [36, 36], iconAnchor: [18, 18], popupAnchor: [0, -18] });
+  return L.divIcon({ html: root, className: "cuak-div-icon", iconSize: [38, 38], iconAnchor: [19, 19], popupAnchor: [0, -19] });
 }
 
 export function createClusterMarkerIcon(cluster: MemberCluster): L.DivIcon {

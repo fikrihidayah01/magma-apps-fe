@@ -63,15 +63,28 @@ export function EmptyPanel({
   description,
   actionLabel,
   onAction,
+  variant = "default",
 }: {
   title: string;
   description: string;
   actionLabel?: string;
   onAction?: () => void;
+  variant?: "default" | "glass";
 }) {
+  const isGlass = variant === "glass";
   return (
-    <section className="rounded-lg border border-border bg-surface p-6 text-center">
-      <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-canvas text-muted">
+    <section
+      className={
+        isGlass
+          ? "cuak-liquid-glass p-6 text-center"
+          : "rounded-lg border border-border bg-surface p-6 text-center"
+      }
+    >
+      <div
+        className={`mx-auto flex h-10 w-10 items-center justify-center rounded-full text-muted ${
+          isGlass ? "cuak-glass-inset" : "bg-canvas"
+        }`}
+      >
         <UnconfirmedQuestionIcon className="h-5 w-5" />
       </div>
       <h2 className="mt-3 text-base font-semibold text-navy">{title}</h2>
@@ -80,7 +93,11 @@ export function EmptyPanel({
         <button
           type="button"
           onClick={onAction}
-          className="mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-primary-strong px-4 py-2 text-sm font-semibold text-white transition hover:bg-navy"
+          className={
+            isGlass
+              ? "cuak-liquid-btn mt-4 inline-flex min-h-11 items-center justify-center px-5 py-2 text-sm font-semibold text-navy hover:text-primary-strong"
+              : "mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-primary-strong px-4 py-2 text-sm font-semibold text-white transition hover:bg-navy"
+          }
         >
           {actionLabel}
         </button>

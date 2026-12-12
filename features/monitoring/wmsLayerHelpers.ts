@@ -61,8 +61,8 @@ export function clearWmsRegistry(
   registry: Map<string, WmsTrackerEntry>
 ): void {
   for (const entry of registry.values()) {
-    entry.layer.off();
     map.removeLayer(entry.layer);
+    entry.layer.off("loading").off("tileload").off("tileerror");
   }
   registry.clear();
 }
@@ -84,8 +84,8 @@ export function syncWmsRegistryLayers(
       !desiredIds.includes(existingId) || entry.retryToken !== requestedToken;
 
     if (shouldRemove) {
-      entry.layer.off();
       map.removeLayer(entry.layer);
+      entry.layer.off("loading").off("tileload").off("tileerror");
       registry.delete(existingId);
       if (!desiredIds.includes(existingId)) {
         onStatusChange?.(existingId, "idle");

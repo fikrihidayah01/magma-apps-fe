@@ -8,20 +8,28 @@ const MAGMA_VOLCANO_LEGEND = [
 ] as const;
 
 const CITIZEN_LEGEND = [
-  { glyph: "!", label: "SOS Aktif", bg: "bg-status-sos", text: "text-status-sos" },
-  { glyph: "?", label: "Belum Konfirmasi", bg: "bg-status-warn", text: "text-status-warn" },
-  { glyph: "A", label: "Aman Terkonfirmasi", bg: "bg-status-safe", text: "text-status-safe" },
+  { glyph: "!", label: "SOS Aktif", text: "text-status-sos" },
+  { glyph: "?", label: "Belum Konfirmasi", text: "text-status-warn" },
+  { glyph: "A", label: "Aman Terkonfirmasi", text: "text-status-safe" },
 ] as const;
 
 export function HazardMapLegend({
-  compact,
+  compact = false,
   showLocalFallbackLegend = false,
+  floating = false,
 }: {
-  compact: boolean;
+  compact?: boolean;
   showLocalFallbackLegend?: boolean;
+  floating?: boolean;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border bg-surface px-4 py-2.5 text-xs text-ink">
+    <div
+      className={
+        floating
+          ? "cuak-liquid-glass flex flex-wrap items-center gap-x-3.5 gap-y-1.5 rounded-2xl px-3.5 py-2 text-xs text-ink md:pointer-events-auto md:w-fit md:max-w-full"
+          : "cuak-liquid-glass-sub flex flex-wrap items-center gap-x-4 gap-y-2 rounded-none border-x-0 border-b-0 px-4 py-2.5 text-xs text-ink"
+      }
+    >
       {MAGMA_VOLCANO_LEGEND.map((item) => (
         <span
           key={item.label}
@@ -51,12 +59,11 @@ export function HazardMapLegend({
           key={item.label}
           className={`inline-flex items-center gap-1.5 font-semibold ${item.text}`}
         >
-          <span
-            className={`inline-flex h-4 w-4 items-center justify-center rounded-full ${item.bg} text-[10px] font-bold text-white`}
-          >
-            {item.glyph}
-          </span>
-          <span>{item.label}</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
+            <circle cx="12" cy="4.6" r="2.4" fill="currentColor" />
+            <path d="M9 8.4C7 8.4 5.8 9.8 5.8 11.6V14.8C5.8 15.5 6.3 16 7 16C7.7 16 8.2 15.5 8.2 14.8V11.8H8.8V20.6C8.8 21.4 9.4 22 10.2 22C11 22 11.6 21.4 11.6 20.6V15.6H12.4V20.6C12.4 21.4 13 22 13.8 22C14.6 22 15.2 21.4 15.2 20.6V11.8H15.8V14.8C15.8 15.5 16.3 16 17 16C17.7 16 18.2 15.5 18.2 14.8V11.6C18.2 9.8 17 8.4 15 8.4H9Z" fill="currentColor" />
+          </svg>
+          <span>{item.label} ({item.glyph})</span>
         </span>
       ))}
       <span className="inline-flex items-center gap-1.5 font-medium text-navy">

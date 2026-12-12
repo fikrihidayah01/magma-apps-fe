@@ -242,3 +242,81 @@ export function CheckMarkIcon({ className = "h-4 w-4" }: IconProps) {
     </svg>
   );
 }
+
+export function MoreDotsVerticalIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <circle cx="10" cy="4.75" r="1.5" />
+      <circle cx="10" cy="10" r="1.5" />
+      <circle cx="10" cy="15.25" r="1.5" />
+    </svg>
+  );
+}
+
+export function ExpandDiagonalIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M11.5 3.5h5v5M16.5 3.5l-5 5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8.5 16.5h-5v-5M3.5 16.5l5-5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeOpacity={0.55}
+      />
+    </svg>
+  );
+}
+
+export function ArrowUpRightIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M6.5 13.5 14 6M8 6h6v6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ArrowLeftIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M15.5 10H4.5M9.5 5 4.5 10l5 5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

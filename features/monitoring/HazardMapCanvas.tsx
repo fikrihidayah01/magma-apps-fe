@@ -3,40 +3,17 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MapBasemapSwitcher } from "@/features/monitoring/MapBasemapSwitcher";
+import { getBasemapConfig, type BasemapId } from "@/features/monitoring/mapBasemaps";
 import { isValidCoordinatePair } from "@/lib/geo/distanceCalc";
-import {
-  findNearestEarthquake,
-  findNearestVolcano,
-} from "@/lib/geo/nearestHazard";
-import {
-  CARTO_MAX_ZOOM,
-  CARTO_MIN_ZOOM,
-  CARTO_POSITRON_ATTRIBUTION,
-  CARTO_POSITRON_URL,
-  DEFAULT_MAP_CENTER,
-  DEFAULT_MAP_ZOOM,
-} from "@/lib/geo/wmsConfig";
+import { findNearestEarthquake, findNearestVolcano } from "@/lib/geo/nearestHazard";
+import { CARTO_MIN_ZOOM, DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM } from "@/lib/geo/wmsConfig";
 import type { HazardMapCanvasProps } from "@/types/cuak";
 import { HazardMapHeader } from "./HazardMapHeader";
 import { HazardMapLegend } from "./HazardMapLegend";
-import {
-  syncDistanceGroup,
-  syncHazardGroup,
-  syncMemberGroup,
-  syncSelectionGroup,
-} from "./leafletDomHelpers";
-import {
-  syncCheckedLocationGroup,
-  syncEarthquakeGroup,
-  syncRealVolcanoGroup,
-} from "./magmaDomHelpers";
-import {
-  clearWmsRegistry,
-  getRegionCenterPoint,
-  syncWmsRegistryLayers,
-  zoomMapToCluster,
-  type WmsTrackerEntry,
-} from "./wmsLayerHelpers";
+import { syncDistanceGroup, syncHazardGroup, syncMemberGroup, syncSelectionGroup } from "./leafletDomHelpers";
+import { syncCheckedLocationGroup, syncEarthquakeGroup, syncRealVolcanoGroup } from "./magmaDomHelpers";
+import { clearWmsRegistry, getRegionCenterPoint, syncWmsRegistryLayers, zoomMapToCluster, type WmsTrackerEntry } from "./wmsLayerHelpers";
 
 interface VectorGroups {
   realVolcano: L.LayerGroup;
@@ -60,6 +37,10 @@ export function HazardMapCanvas({
   distanceLine = null,
   heightClassName = "h-112",
   compact = false,
+  fullBleed = false,
+  basemapId: controlledBasemapId,
+  onBasemapChange,
+  hideBasemapSwitcher = false,
   volcanoes = [],
   earthquakes = [],
   selectedVolcanoCode = null,
@@ -76,6 +57,7 @@ export function HazardMapCanvas({
 }: HazardMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const basemapLayerRef = useRef<L.TileLayer | null>(null);
   const groupsRef = useRef<VectorGroups | null>(null);
   const wmsRegistryRef = useRef<Map<string, WmsTrackerEntry>>(new Map());
   const lastFittedScopeRef = useRef<string | null>(null);
@@ -92,8 +74,11 @@ export function HazardMapCanvas({
     onBasemapError,
   });
 
+  const [internalBasemapId, setInternalBasemapId] = useState<BasemapId>("carto");
   const [zoomLevel, setZoomLevel] = useState<number>(DEFAULT_MAP_ZOOM);
   const [basemapOffline, setBasemapOffline] = useState(false);
+
+  const activeBasemapId = controlledBasemapId ?? internalBasemapId;
 
   useEffect(() => {
     callbacksRef.current = {
@@ -105,33 +90,34 @@ export function HazardMapCanvas({
       onWmsStatusChange,
       onBasemapError,
     };
-  }, [
-    onSelectMember,
-    onSelectHazard,
-    onSelectVolcano,
-    onSelectEarthquake,
-    onMapClick,
-    onWmsStatusChange,
-    onBasemapError,
-  ]);
+  });
 
   const nearestVolcano = useMemo(
-    () =>
-      checkedLocation
-        ? findNearestVolcano(checkedLocation.lat, checkedLocation.lng, volcanoes)
-        : null,
+    () => (checkedLocation ? findNearestVolcano(checkedLocation.lat, checkedLocation.lng, volcanoes) : null),
     [checkedLocation, volcanoes]
   );
 
   const nearestEarthquake = useMemo(
-    () =>
-      checkedLocation
-        ? findNearestEarthquake(checkedLocation.lat, checkedLocation.lng, earthquakes)
-        : null,
+    () => (checkedLocation ? findNearestEarthquake(checkedLocation.lat, checkedLocation.lng, earthquakes) : null),
     [checkedLocation, earthquakes]
   );
 
   const showLocalFallbackHazards = showHazardLayer && volcanoes.length === 0;
+
+  const handleBasemapChange = useCallback(
+    (nextId: BasemapId) => {
+      basemapLoadedRef.current = false;
+      basemapErrorsRef.current = 0;
+      setBasemapOffline(false);
+      callbacksRef.current.onBasemapError?.(false);
+      if (onBasemapChange) {
+        onBasemapChange(nextId);
+      } else {
+        setInternalBasemapId(nextId);
+      }
+    },
+    [onBasemapChange]
+  );
 
   const fitMapToCurrentScope = useCallback(() => {
     const map = mapRef.current;
@@ -139,18 +125,12 @@ export function HazardMapCanvas({
 
     const points: [number, number][] = [];
     for (const m of members) {
-      if (
-        m.location.freshness !== "unavailable" &&
-        isValidCoordinatePair(m.location.latitude, m.location.longitude)
-      ) {
+      if (m.location.freshness !== "unavailable" && isValidCoordinatePair(m.location.latitude, m.location.longitude)) {
         points.push([m.location.latitude as number, m.location.longitude as number]);
       }
     }
 
-    if (
-      filter.useRadiusFilter &&
-      isValidCoordinatePair(filter.radiusCenterLat, filter.radiusCenterLng)
-    ) {
+    if (filter.useRadiusFilter && isValidCoordinatePair(filter.radiusCenterLat, filter.radiusCenterLng)) {
       points.push([filter.radiusCenterLat, filter.radiusCenterLng]);
     }
 
@@ -168,10 +148,7 @@ export function HazardMapCanvas({
     }
 
     if (points.length >= 2) {
-      map.fitBounds(L.latLngBounds(points), {
-        padding: compact ? [24, 24] : [40, 40],
-        maxZoom: 13,
-      });
+      map.fitBounds(L.latLngBounds(points), { padding: compact ? [24, 24] : [40, 40], maxZoom: 13 });
     } else if (points.length === 1) {
       map.setView(points[0], filter.kecamatanId !== "all" ? 12 : 11);
     } else {
@@ -199,6 +176,11 @@ export function HazardMapCanvas({
     const map = L.map(containerRef.current, {
       zoomControl: false,
       attributionControl: true,
+      scrollWheelZoom: true,
+      doubleClickZoom: true,
+      touchZoom: true,
+      boxZoom: true,
+      dragging: true,
       center: [DEFAULT_MAP_CENTER[0], DEFAULT_MAP_CENTER[1]],
       zoom: DEFAULT_MAP_ZOOM,
       zoomAnimation: !prefersReducedMotion,
@@ -206,26 +188,6 @@ export function HazardMapCanvas({
       markerZoomAnimation: !prefersReducedMotion,
     });
     mapRef.current = map;
-
-    const basemap = L.tileLayer(CARTO_POSITRON_URL, {
-      minZoom: CARTO_MIN_ZOOM,
-      maxZoom: CARTO_MAX_ZOOM,
-      attribution: CARTO_POSITRON_ATTRIBUTION,
-    });
-    basemap.on("tileload", () => {
-      basemapLoadedRef.current = true;
-      basemapErrorsRef.current = 0;
-      setBasemapOffline(false);
-      callbacksRef.current.onBasemapError?.(false);
-    });
-    basemap.on("tileerror", () => {
-      basemapErrorsRef.current += 1;
-      if (!basemapLoadedRef.current || basemapErrorsRef.current >= 3) {
-        setBasemapOffline(true);
-        callbacksRef.current.onBasemapError?.(true);
-      }
-    });
-    basemap.addTo(map);
 
     groupsRef.current = {
       realVolcano: L.layerGroup().addTo(map),
@@ -244,16 +206,18 @@ export function HazardMapCanvas({
 
     const resizeObserver =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => {
-            map.invalidateSize({ animate: false });
-          })
+        ? new ResizeObserver(() => map.invalidateSize({ animate: false }))
         : null;
     resizeObserver?.observe(containerRef.current);
 
     const wmsRegistry = wmsRegistryRef.current;
     return () => {
       resizeObserver?.disconnect();
-      basemap.off();
+      if (basemapLayerRef.current) {
+        map.removeLayer(basemapLayerRef.current);
+        basemapLayerRef.current.off("tileload").off("tileerror");
+        basemapLayerRef.current = null;
+      }
       clearWmsRegistry(map, wmsRegistry);
       map.remove();
       mapRef.current = null;
@@ -261,6 +225,56 @@ export function HazardMapCanvas({
       lastFittedScopeRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    basemapLoadedRef.current = false;
+    basemapErrorsRef.current = 0;
+
+    const config = getBasemapConfig(activeBasemapId);
+    if (basemapLayerRef.current) {
+      map.removeLayer(basemapLayerRef.current);
+      basemapLayerRef.current.off("tileload").off("tileerror");
+      basemapLayerRef.current = null;
+    }
+
+    const basemap = L.tileLayer(config.url, {
+      minZoom: CARTO_MIN_ZOOM,
+      maxZoom: config.maxZoom,
+      attribution: config.attribution,
+      ...(config.subdomains ? { subdomains: config.subdomains } : {}),
+    });
+
+    basemap.on("tileload", () => {
+      basemapLoadedRef.current = true;
+      basemapErrorsRef.current = 0;
+      setBasemapOffline(false);
+      callbacksRef.current.onBasemapError?.(false);
+    });
+    basemap.on("tileerror", () => {
+      basemapErrorsRef.current += 1;
+      if (!basemapLoadedRef.current || basemapErrorsRef.current >= 3) {
+        setBasemapOffline(true);
+        callbacksRef.current.onBasemapError?.(true);
+      }
+    });
+    basemap.addTo(map);
+    basemapLayerRef.current = basemap;
+
+    if (map.getZoom() > config.maxZoom) {
+      map.setZoom(config.maxZoom);
+    }
+
+    return () => {
+      if (mapRef.current && basemapLayerRef.current === basemap) {
+        map.removeLayer(basemap);
+        basemapLayerRef.current = null;
+      }
+      basemap.off("tileload").off("tileerror");
+    };
+  }, [activeBasemapId]);
 
   const scopeKey = `${filter.kabupatenId}|${filter.kecamatanId}|${filter.useRadiusFilter}`;
   useEffect(() => {
@@ -273,12 +287,8 @@ export function HazardMapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    syncWmsRegistryLayers(
-      map,
-      wmsRegistryRef.current,
-      enabledWmsLayers,
-      wmsRetryTokens,
-      (layerId, state) => callbacksRef.current.onWmsStatusChange?.(layerId, state)
+    syncWmsRegistryLayers(map, wmsRegistryRef.current, enabledWmsLayers, wmsRetryTokens, (layerId, state) =>
+      callbacksRef.current.onWmsStatusChange?.(layerId, state)
     );
   }, [enabledWmsLayers, wmsRetryTokens]);
 
@@ -302,9 +312,7 @@ export function HazardMapCanvas({
 
   useEffect(() => {
     const group = groupsRef.current?.checkedLocation;
-    if (group) {
-      syncCheckedLocationGroup(group, checkedLocation, nearestVolcano, nearestEarthquake);
-    }
+    if (group) syncCheckedLocationGroup(group, checkedLocation, nearestVolcano, nearestEarthquake);
   }, [checkedLocation, nearestVolcano, nearestEarthquake]);
 
   useEffect(() => {
@@ -319,12 +327,7 @@ export function HazardMapCanvas({
   useEffect(() => {
     const group = groupsRef.current?.member;
     if (!group) return;
-    syncMemberGroup(
-      group,
-      members,
-      selectedMemberId,
-      showMemberLayer,
-      zoomLevel,
+    syncMemberGroup(group, members, selectedMemberId, showMemberLayer, zoomLevel,
       (id) => callbacksRef.current.onSelectMember(id),
       (cluster) => {
         if (mapRef.current) zoomMapToCluster(mapRef.current, cluster);
@@ -343,40 +346,41 @@ export function HazardMapCanvas({
   }, [distanceLine]);
 
   return (
-    <div className="cuak-leaflet-shell overflow-hidden rounded-lg border border-border bg-surface">
-      <HazardMapHeader
-        compact={compact}
-        zoomLevel={zoomLevel}
-        onZoomOut={() => mapRef.current?.zoomOut()}
-        onZoomIn={() => mapRef.current?.zoomIn()}
-        onReset={fitMapToCurrentScope}
-      />
-
-      <div className="relative bg-canvas">
-        <div
-          ref={containerRef}
-          role="region"
-          aria-label="Peta interaktif MAGMA Indonesia, layer geohazard VSI WMS, dan inspeksi lokasi"
-          className={`w-full ${heightClassName}`}
+    <div className={fullBleed ? "cuak-leaflet-shell relative flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden bg-canvas" : "cuak-leaflet-shell flex h-full flex-col overflow-hidden rounded-lg border border-border bg-surface"}>
+      {!compact ? (
+        <HazardMapHeader
+          compact={compact}
+          zoomLevel={zoomLevel}
+          floating={fullBleed}
+          onZoomOut={() => mapRef.current?.zoomOut()}
+          onZoomIn={() => mapRef.current?.zoomIn()}
+          onReset={fitMapToCurrentScope}
         />
+      ) : null}
+
+      <div className={fullBleed ? "relative min-h-[220px] w-full flex-1 bg-canvas" : `relative min-h-[220px] w-full flex-1 bg-canvas ${heightClassName}`}>
+        <div className="absolute inset-0">
+          <div ref={containerRef} role="region" aria-label="Peta interaktif MAGMA Indonesia, layer geohazard VSI WMS, dan inspeksi lokasi" className="h-full w-full" />
+        </div>
+
+        {!compact && !hideBasemapSwitcher ? (
+          <div className="pointer-events-none absolute right-3 bottom-8 z-[450]">
+            <MapBasemapSwitcher value={activeBasemapId} onChange={handleBasemapChange} menuPlacement="up" className="w-52" />
+          </div>
+        ) : null}
 
         {basemapOffline ? (
           <div
             role="status"
-            className="pointer-events-auto absolute top-3 left-3 z-[500] max-w-sm rounded-lg border border-status-warn/40 bg-surface px-3 py-2 text-xs text-ink shadow-sm"
+            className={`pointer-events-auto absolute left-3 z-[500] max-w-sm rounded-xl px-3 py-2 text-xs text-ink ${fullBleed ? "cuak-glass-pill top-20" : "top-3 border border-status-warn/40 bg-surface shadow-sm"}`}
           >
-            <p className="font-bold text-status-warn">Tile basemap CARTO sedang offline</p>
-            <p className="mt-0.5 text-[11px] text-muted">
-              Data titik MAGMA dan inspeksi koordinat tetap dapat digunakan.
-            </p>
+            <p className="font-bold text-status-warn">Tile basemap sedang tidak tersedia</p>
+            <p className="mt-0.5 text-[11px] text-muted">Data titik MAGMA dan inspeksi koordinat tetap dapat digunakan.</p>
           </div>
         ) : null}
       </div>
 
-      <HazardMapLegend
-        compact={compact}
-        showLocalFallbackLegend={showLocalFallbackHazards}
-      />
+      {!fullBleed ? <HazardMapLegend compact={compact} showLocalFallbackLegend={showLocalFallbackHazards} /> : null}
     </div>
   );
 }

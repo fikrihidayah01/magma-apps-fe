@@ -78,7 +78,7 @@ export function MyLocationPanel({
   return (
     <section
       aria-label="Inspeksi paparan titik peta"
-      className="rounded-lg border border-border bg-surface p-4"
+      className="cuak-glass-card p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -99,7 +99,7 @@ export function MyLocationPanel({
               onClick={() =>
                 onSetRadiusCenter(checkedLocation.lat, checkedLocation.lng)
               }
-              className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg bg-primary-strong px-3 py-2 text-xs font-semibold text-white transition hover:bg-navy"
+              className="cuak-btn-primary inline-flex min-h-11 flex-1 items-center justify-center px-3 py-2 text-xs font-semibold"
             >
               Jadikan Pusat Radius
             </button>
@@ -107,7 +107,7 @@ export function MyLocationPanel({
           <button
             type="button"
             onClick={onClear}
-            className="min-h-11 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-navy hover:border-navy"
+            className="cuak-btn-secondary min-h-11 px-3 text-xs font-semibold"
           >
             Bersihkan
           </button>

@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { AmbientGlassBackdrop } from "@/components/ui/AmbientGlassBackdrop";
+import { ArrowUpRightIcon } from "@/components/ui/Icons";
+import { RegionScopeControls } from "@/components/ui/RegionScopeControls";
 import {
   analyzeBroadcastTargets,
   applyAiTemplateToDraft,
@@ -250,8 +253,10 @@ export function BroadcastView() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="relative space-y-6">
+      <AmbientGlassBackdrop />
+
+      <div className="relative z-20 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-navy">Broadcast SMS Berbasis Lokasi</h1>
           <p className="mt-1 text-sm text-muted">
@@ -261,16 +266,30 @@ export function BroadcastView() {
         </div>
         <Link
           href="/broadcast/history"
-          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-surface px-4 py-2 text-sm font-semibold text-navy hover:border-navy"
+          className="cuak-liquid-btn inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold text-navy hover:text-primary-strong"
         >
-          Lihat Riwayat Broadcast
+          <span>Lihat Riwayat Broadcast</span>
+          <ArrowUpRightIcon className="h-4 w-4 shrink-0" />
         </Link>
       </div>
+
+      <section
+        aria-label="Filter cakupan wilayah target broadcast"
+        className="cuak-liquid-glass relative z-20 p-4 sm:p-5"
+      >
+        <RegionScopeControls
+          idPrefix="broadcast"
+          variant="glass"
+          layout="row"
+          showLabels
+          showRadiusBadge
+        />
+      </section>
 
       {previewExpired ? (
         <section
           role="alert"
-          className="flex flex-col gap-3 rounded-lg border border-status-warn/35 bg-status-warn-soft p-4 sm:flex-row sm:items-center sm:justify-between"
+          className="cuak-liquid-glass cuak-glass-tone-warn flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
         >
           <div>
             <h2 className="text-sm font-bold text-status-warn">
@@ -283,7 +302,7 @@ export function BroadcastView() {
           <button
             type="button"
             onClick={() => setConfirmedFingerprint(scopeFingerprint)}
-            className="min-h-11 shrink-0 rounded-lg bg-status-warn px-4 py-2 text-xs font-semibold text-white hover:bg-navy"
+            className="cuak-liquid-btn min-h-11 shrink-0 px-4 py-2 text-xs font-semibold text-status-warn hover:text-navy"
           >
             Perbarui Preview Target
           </button>

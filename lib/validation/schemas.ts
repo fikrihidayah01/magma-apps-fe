@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+export const scenarioProfileSchema = z.enum([
+  "operator_lumajang",
+  "operator_sleman",
+  "mobile_denied",
+]);
+
 export const loginPayloadSchema = z.object({
   identifier: z
     .string()
@@ -8,12 +14,17 @@ export const loginPayloadSchema = z.object({
   passcode: z
     .string()
     .min(6, "Kata sandi minimal 6 karakter."),
-  scenarioProfile: z
-    .enum(["operator_lumajang", "operator_sleman", "mobile_denied"])
-    .optional(),
+  scenarioProfile: scenarioProfileSchema.optional(),
 });
 
 export type LoginPayloadInput = z.infer<typeof loginPayloadSchema>;
+
+export const localhostAutoLoginSchema = z.object({
+  autoLogin: z.literal(true),
+  scenarioProfile: scenarioProfileSchema,
+});
+
+export type LocalhostAutoLoginInput = z.infer<typeof localhostAutoLoginSchema>;
 
 export const broadcastCategorySchema = z.enum([
   "hazard_info",

@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { CheckMarkIcon, ChevronDownIcon } from "@/components/ui/Icons";
+import {
+  findAdjacentEnabledOptionIndex,
+  findEnabledOptionIndex,
+  useFloatingDropdown,
+} from "@/components/ui/useFloatingDropdown";
 
 export interface SelectOption<T extends string = string> {
   value: T;
@@ -19,42 +25,7 @@ export interface SelectProps<T extends string = string> {
   className?: string;
   menuAlign?: "left" | "right";
   ariaLabel?: string;
-}
-
-function findFirstEnabledIndex<T extends string>(
-  options: readonly SelectOption<T>[]
-): number {
-  return options.findIndex((option) => !option.disabled);
-}
-
-function findLastEnabledIndex<T extends string>(
-  options: readonly SelectOption<T>[]
-): number {
-  for (let i = options.length - 1; i >= 0; i -= 1) {
-    if (!options[i].disabled) return i;
-  }
-  return -1;
-}
-
-function findAdjacentEnabledIndex<T extends string>(
-  options: readonly SelectOption<T>[],
-  fromIndex: number,
-  step: 1 | -1
-): number {
-  if (options.length === 0) return -1;
-  if (fromIndex < 0 || fromIndex >= options.length) {
-    return step === 1
-      ? findFirstEnabledIndex(options)
-      : findLastEnabledIndex(options);
-  }
-  for (let i = fromIndex + step; i >= 0 && i < options.length; i += step) {
-    if (!options[i].disabled) return i;
-  }
-  return fromIndex >= 0 &&
-    fromIndex < options.length &&
-    !options[fromIndex]?.disabled
-    ? fromIndex
-    : -1;
+  variant?: "default" | "glass";
 }
 
 export function Select<T extends string = string>({
@@ -67,12 +38,14 @@ export function Select<T extends string = string>({
   className,
   menuAlign = "left",
   ariaLabel,
+  variant = "default",
 }: SelectProps<T>) {
   const reactId = useId();
   const listboxId = `${reactId}-listbox`;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const listboxRef = useRef<HTMLUListElement>(null);
   const optionRefs = useRef<(HTMLLIElement | null)[]>([]);
   const shouldScrollRef = useRef(false);
   const suppressLabelClickRef = useRef(false);
@@ -83,6 +56,11 @@ export function Select<T extends string = string>({
   const [activeIndex, setActiveIndex] = useState(-1);
 
   const open = isOpen && !disabled;
+  const { isClient, floatingStyle, syncPosition } = useFloatingDropdown(
+    triggerRef,
+    open,
+    { align: menuAlign }
+  );
   const selectedIndex = options.findIndex((option) => option.value === value);
   const selectedOption = selectedIndex >= 0 ? options[selectedIndex] : undefined;
 
@@ -101,9 +79,7 @@ export function Select<T extends string = string>({
     if (selectedIndex >= 0 && !options[selectedIndex].disabled) {
       return selectedIndex;
     }
-    return preferLast
-      ? findLastEnabledIndex(options)
-      : findFirstEnabledIndex(options);
+    return findEnabledOptionIndex(options, preferLast);
   }
 
   function closeMenu(restoreFocus = false) {
@@ -123,6 +99,7 @@ export function Select<T extends string = string>({
   function openMenu(nextActiveIndex: number) {
     if (disabled) return;
     shouldScrollRef.current = true;
+    syncPosition();
     setActiveIndex(nextActiveIndex);
     setIsOpen(true);
   }
@@ -146,7 +123,11 @@ export function Select<T extends string = string>({
 
     function handlePointerDown(event: PointerEvent) {
       const target = event.target;
-      if (target instanceof Node && containerRef.current?.contains(target)) {
+      if (
+        target instanceof Node &&
+        (containerRef.current?.contains(target) ||
+          listboxRef.current?.contains(target))
+      ) {
         return;
       }
 
@@ -233,22 +214,26 @@ export function Select<T extends string = string>({
       case "ArrowDown":
         event.preventDefault();
         shouldScrollRef.current = true;
-        setActiveIndex(findAdjacentEnabledIndex(options, validActiveIndex, 1));
+        setActiveIndex(
+          findAdjacentEnabledOptionIndex(options, validActiveIndex, 1)
+        );
         break;
       case "ArrowUp":
         event.preventDefault();
         shouldScrollRef.current = true;
-        setActiveIndex(findAdjacentEnabledIndex(options, validActiveIndex, -1));
+        setActiveIndex(
+          findAdjacentEnabledOptionIndex(options, validActiveIndex, -1)
+        );
         break;
       case "Home":
         event.preventDefault();
         shouldScrollRef.current = true;
-        setActiveIndex(findFirstEnabledIndex(options));
+        setActiveIndex(findEnabledOptionIndex(options, false));
         break;
       case "End":
         event.preventDefault();
         shouldScrollRef.current = true;
-        setActiveIndex(findLastEnabledIndex(options));
+        setActiveIndex(findEnabledOptionIndex(options, true));
         break;
       case "Enter":
       case " ":
@@ -269,11 +254,86 @@ export function Select<T extends string = string>({
 
   function handleContainerBlur(event: FocusEvent<HTMLDivElement>) {
     const nextFocused = event.relatedTarget;
-    if (nextFocused instanceof Node && containerRef.current?.contains(nextFocused)) {
+    if (
+      nextFocused instanceof Node &&
+      (containerRef.current?.contains(nextFocused) ||
+        listboxRef.current?.contains(nextFocused))
+    ) {
       return;
     }
     setIsOpen(false);
   }
+
+  const listboxNode =
+    open && floatingStyle ? (
+      <ul
+        ref={listboxRef}
+        id={listboxId}
+        role="listbox"
+        aria-labelledby={id}
+        style={floatingStyle}
+        className={`max-h-64 max-w-[calc(100vw-2rem)] overflow-y-auto p-1 ${
+          variant === "glass"
+            ? "cuak-glass-dropdown rounded-xl"
+            : "rounded-lg border border-border bg-surface shadow-[0_1px_3px_rgba(17,26,74,0.08)]"
+        }`}
+      >
+        {options.length === 0 ? (
+          <li role="presentation" className="px-3 py-2 text-sm text-muted">
+            Tidak ada opsi tersedia
+          </li>
+        ) : (
+          options.map((option, index) => {
+            const isSelected = option.value === value;
+            const isActive = index === validActiveIndex;
+            const isDisabled = Boolean(option.disabled);
+
+            let stateClass =
+              variant === "glass"
+                ? "text-ink hover:bg-white/85 hover:text-navy"
+                : "text-ink hover:bg-canvas hover:text-navy";
+            if (isDisabled) {
+              stateClass = "cursor-not-allowed text-muted opacity-60";
+            } else if (isSelected) {
+              stateClass = isActive
+                ? "bg-primary-soft font-semibold text-primary-strong ring-1 ring-inset ring-primary-strong/25"
+                : "bg-primary-soft font-semibold text-primary-strong";
+            } else if (isActive) {
+              stateClass =
+                variant === "glass" ? "bg-white/85 text-navy" : "bg-canvas text-navy";
+            }
+
+            return (
+              <li
+                key={`${option.value}-${index}`}
+                ref={(element) => {
+                  optionRefs.current[index] = element;
+                }}
+                id={`${reactId}-option-${index}`}
+                role="option"
+                aria-selected={isSelected}
+                aria-disabled={isDisabled || undefined}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => {
+                  if (!isDisabled) setActiveIndex(index);
+                }}
+                onClick={() => {
+                  if (!isDisabled) commitSelection(index);
+                }}
+                className={`flex min-h-11 items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition ${
+                  isDisabled ? "cursor-not-allowed" : "cursor-pointer"
+                } ${stateClass}`}
+              >
+                <span className="truncate">{option.label}</span>
+                {isSelected ? (
+                  <CheckMarkIcon className="h-4 w-4 shrink-0 text-primary-strong" />
+                ) : null}
+              </li>
+            );
+          })
+        )}
+      </ul>
+    ) : null;
 
   return (
     <div
@@ -295,10 +355,16 @@ export function Select<T extends string = string>({
         onPointerDown={handleTriggerPointerDown}
         onClick={handleTriggerClick}
         onKeyDown={handleTriggerKeyDown}
-        className={`inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border bg-surface px-3.5 py-2 text-left text-sm font-medium text-navy transition disabled:cursor-not-allowed disabled:bg-canvas disabled:text-muted disabled:hover:border-border ${
-          open
-            ? "border-navy ring-1 ring-navy/15"
-            : "border-border hover:border-navy"
+        className={`inline-flex min-h-11 w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-sm font-medium text-navy transition disabled:cursor-not-allowed ${
+          variant === "glass"
+            ? `cuak-liquid-glass-sub rounded-xl disabled:opacity-55 ${
+                open ? "ring-1 ring-navy/20" : "hover:border-white"
+              }`
+            : `rounded-lg border bg-surface disabled:bg-canvas disabled:text-muted disabled:hover:border-border ${
+                open
+                  ? "border-navy ring-1 ring-navy/15"
+                  : "border-border hover:border-navy"
+              }`
         }`}
       >
         <span className={selectedOption ? "truncate" : "truncate text-muted"}>
@@ -311,67 +377,7 @@ export function Select<T extends string = string>({
         />
       </button>
 
-      {open ? (
-        <ul
-          id={listboxId}
-          role="listbox"
-          aria-labelledby={id}
-          className={`absolute top-full z-40 mt-1.5 max-h-64 w-max min-w-full max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-[0_1px_3px_rgba(17,26,74,0.08)] ${
-            menuAlign === "right" ? "right-0" : "left-0"
-          }`}
-        >
-          {options.length === 0 ? (
-            <li role="presentation" className="px-3 py-2 text-sm text-muted">
-              Tidak ada opsi tersedia
-            </li>
-          ) : (
-            options.map((option, index) => {
-              const isSelected = option.value === value;
-              const isActive = index === validActiveIndex;
-              const isDisabled = Boolean(option.disabled);
-
-              let stateClass = "text-ink hover:bg-canvas hover:text-navy";
-              if (isDisabled) {
-                stateClass = "cursor-not-allowed text-muted opacity-60";
-              } else if (isSelected) {
-                stateClass = isActive
-                  ? "bg-primary-soft font-semibold text-primary-strong ring-1 ring-inset ring-primary-strong/25"
-                  : "bg-primary-soft font-semibold text-primary-strong";
-              } else if (isActive) {
-                stateClass = "bg-canvas text-navy";
-              }
-
-              return (
-                <li
-                  key={`${option.value}-${index}`}
-                  ref={(element) => {
-                    optionRefs.current[index] = element;
-                  }}
-                  id={`${reactId}-option-${index}`}
-                  role="option"
-                  aria-selected={isSelected}
-                  aria-disabled={isDisabled || undefined}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => {
-                    if (!isDisabled) setActiveIndex(index);
-                  }}
-                  onClick={() => {
-                    if (!isDisabled) commitSelection(index);
-                  }}
-                  className={`flex min-h-11 items-center justify-between gap-2 rounded-md px-3 py-2 text-sm transition ${
-                    isDisabled ? "cursor-not-allowed" : "cursor-pointer"
-                  } ${stateClass}`}
-                >
-                  <span className="truncate">{option.label}</span>
-                  {isSelected ? (
-                    <CheckMarkIcon className="h-4 w-4 shrink-0 text-primary-strong" />
-                  ) : null}
-                </li>
-              );
-            })
-          )}
-        </ul>
-      ) : null}
+      {isClient && listboxNode ? createPortal(listboxNode, document.body) : null}
     </div>
   );
 }

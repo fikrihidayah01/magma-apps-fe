@@ -28,7 +28,7 @@ export function DistancePanel({
   return (
     <section
       aria-label="Jarak deterministik warga ke titik referensi bahaya"
-      className="rounded-lg border border-border bg-surface p-4"
+      className="cuak-liquid-glass-sub p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -54,7 +54,7 @@ export function DistancePanel({
       </div>
 
       {distances.length === 0 ? (
-        <p className="mt-3 rounded-lg border border-border bg-canvas p-3 text-xs text-muted">
+        <p className="cuak-liquid-glass-sub mt-3 p-3 text-xs text-muted">
           Tidak ada warga pada filter wilayah saat ini untuk dihitung jaraknya.
         </p>
       ) : (
@@ -68,50 +68,53 @@ export function DistancePanel({
                   type="button"
                   onClick={() => onSelectMember(item.memberId)}
                   aria-pressed={isSelected}
-                  className={`w-full min-h-11 rounded-lg border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                  className={`cuak-liquid-glass-sub w-full min-h-11 rounded-xl p-3 text-left transition hover:bg-white/75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                     isSelected
-                      ? "border-navy bg-primary-soft/50"
-                      : "border-border bg-canvas/50 hover:border-navy/50 hover:bg-surface"
+                      ? "ring-2 ring-primary-strong/40 bg-primary-soft/60"
+                      : ""
                   }`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <span className="text-sm font-bold text-navy">
+                  {!item.hasCoordinates || item.distanceToTargetKm === null ? (
+                    <div>
+                      <p className="text-sm font-bold text-navy">
+                        {item.displayName}
+                      </p>
+                      <p className="mt-0.5 text-xs font-semibold text-status-stale">
+                        Tidak dapat dihitung (GPS tidak tersedia)
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 flex-1 text-sm font-bold text-navy">
                         {item.displayName}
                       </span>
 
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <SafetyStatusBadge status={item.safetyStatus} />
-                        <FreshnessBadge freshness={item.freshness} />
-                        {item.withinRecommendedRadius === true ? (
-                          <span className="rounded-md border border-status-sos/30 bg-status-sos-soft px-2 py-0.5 text-[11px] font-semibold text-status-sos">
-                            Dalam Radius Referensi
-                          </span>
-                        ) : null}
-                        {item.withinRecommendedRadius === false ? (
-                          <span className="rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink">
-                            Di Luar Radius Referensi
-                          </span>
-                        ) : null}
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono text-base font-bold tabular-nums text-navy">
+                          {formatDistanceKm(item.distanceToTargetKm)}
+                        </p>
+                        <p className="text-[11px] text-muted">
+                          ke {item.targetHazardTitle?.split(" (")[0] ?? "Titik Referensi"}
+                        </p>
                       </div>
                     </div>
+                  )}
 
-                    <div className="text-right">
-                      {!item.hasCoordinates || item.distanceToTargetKm === null ? (
-                        <p className="text-xs font-semibold text-status-stale">
-                          Tidak dapat dihitung (GPS tidak tersedia)
-                        </p>
-                      ) : (
-                        <>
-                          <p className="font-mono text-base font-bold tabular-nums text-navy">
-                            {formatDistanceKm(item.distanceToTargetKm)}
-                          </p>
-                          <p className="text-[11px] text-muted">
-                            ke {item.targetHazardTitle?.split(" (")[0] ?? "Titik Referensi"}
-                          </p>
-                        </>
-                      )}
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <div className="flex max-w-full flex-nowrap items-center gap-1 [&>span]:min-w-0 [&>span]:gap-1 [&>span]:px-1.5 [&>span]:py-0.5 [&>span]:text-[10.5px] [&>span>span]:truncate">
+                      <SafetyStatusBadge status={item.safetyStatus} />
+                      <FreshnessBadge freshness={item.freshness} />
                     </div>
+                    {item.withinRecommendedRadius === true ? (
+                      <span className="rounded-md border border-status-sos/30 bg-status-sos-soft px-2 py-0.5 text-[11px] font-semibold text-status-sos">
+                        Dalam Radius Referensi
+                      </span>
+                    ) : null}
+                    {item.withinRecommendedRadius === false ? (
+                      <span className="rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-ink">
+                        Di Luar Radius Referensi
+                      </span>
+                    ) : null}
                   </div>
 
                   {item.freshness === "stale" && item.hasCoordinates ? (

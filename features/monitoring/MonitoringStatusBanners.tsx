@@ -37,10 +37,10 @@ export function MonitoringStatusBanners({
       {magmaStatus.isDegraded ? (
         <div
           role={magmaStatus.allUnavailable ? "alert" : "status"}
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3.5 text-xs ${
+          className={`cuak-liquid-glass-sub flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs ${
             magmaStatus.allUnavailable
-              ? "border-status-sos/30 bg-status-sos-soft text-status-sos"
-              : "border-status-warn/40 bg-status-warn-soft text-status-warn"
+              ? "cuak-glass-tone-critical text-status-sos"
+              : "cuak-glass-tone-warn text-status-warn"
           }`}
         >
           <div>
@@ -60,7 +60,7 @@ export function MonitoringStatusBanners({
             type="button"
             onClick={onRefreshMagma}
             disabled={isRefreshing}
-            className="min-h-11 rounded-lg border border-border bg-surface px-3 font-semibold text-navy hover:border-navy disabled:opacity-60"
+            className="cuak-liquid-btn min-h-11 px-3.5 text-xs font-semibold text-navy hover:text-primary-strong disabled:opacity-60"
           >
             Coba Muat Ulang
           </button>
@@ -70,7 +70,7 @@ export function MonitoringStatusBanners({
       {hasUnavailableWms ? (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-warn/35 bg-status-warn-soft p-4 text-sm text-status-warn"
+          className="cuak-liquid-glass-sub cuak-glass-tone-warn flex flex-wrap items-center justify-between gap-3 p-4 text-sm text-status-warn"
         >
           <div>
             <p className="font-bold">Layer WMS VSI tidak tersedia saat ini</p>
@@ -85,7 +85,7 @@ export function MonitoringStatusBanners({
                 if (wmsStatusMap[id] === "unavailable") onRetryWmsLayer(id);
               })
             }
-            className="min-h-11 rounded-lg border border-status-warn/40 bg-surface px-3 text-xs font-semibold text-status-warn hover:border-navy hover:text-navy"
+            className="cuak-liquid-btn min-h-11 px-3.5 text-xs font-semibold text-status-warn hover:text-navy"
           >
             Muat Ulang WMS
           </button>
@@ -95,7 +95,7 @@ export function MonitoringStatusBanners({
       {basemapError ? (
         <div
           role="status"
-          className="rounded-lg border border-status-stale/30 bg-status-stale-soft px-4 py-2.5 text-xs text-status-stale"
+          className="cuak-liquid-glass-sub px-4 py-2.5 text-xs text-status-stale"
         >
           Tile basemap CARTO sedang tidak dapat dijangkau. Data marker dan inspeksi koordinat tetap aktif.
         </div>
@@ -103,7 +103,7 @@ export function MonitoringStatusBanners({
 
       <section
         aria-label="Kontrol radius seleksi operator"
-        className="rounded-lg border border-border bg-surface p-4"
+        className="cuak-liquid-glass-sub p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
@@ -149,7 +149,7 @@ export function MonitoringStatusBanners({
       {uniqueFilteredCount === 0 ? (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm"
+          className="cuak-liquid-glass-sub flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
         >
           <div>
             <p className="font-semibold text-navy">
@@ -162,7 +162,7 @@ export function MonitoringStatusBanners({
           <button
             type="button"
             onClick={onResetRegionFilter}
-            className="min-h-11 rounded-lg bg-primary-strong px-4 text-xs font-semibold text-white transition hover:bg-navy"
+            className="cuak-liquid-btn min-h-11 px-4 text-xs font-semibold text-navy hover:text-primary-strong"
           >
             Reset Filter
           </button>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CardTitleWithInfo } from "@/components/ui/CardTitleWithInfo";
 import {
   FreshnessBadge,
   GeoRiskBadge,
@@ -26,7 +27,6 @@ interface HazardInspectorPanelProps {
   parentFamily: FamilyCircleRecord | null;
   showHazardLayer: boolean;
   showMemberLayer: boolean;
-  memberCount: number;
   volcanoCount: number;
   earthquakeCount: number;
   magmaStatus: MagmaCombinedStatus;
@@ -39,6 +39,7 @@ interface HazardInspectorPanelProps {
   onToggleMemberLayer: (checked: boolean) => void;
   onSelectHazard: (hazardId: string) => void;
   onClearEarthquake?: () => void;
+  sectionMode?: "all" | "controls" | "details" | "member" | "sources";
 }
 
 function getSafeHttpsUrl(rawUrl: string | null | undefined): string | null {
@@ -51,13 +52,6 @@ function getSafeHttpsUrl(rawUrl: string | null | undefined): string | null {
   }
 }
 
-function getWmsStatusMeta(enabled: boolean, status: WmsLayerLoadState | undefined): { label: string; className: string } {
-  if (!enabled) return { label: "Nonaktif", className: "border-status-stale/25 bg-status-stale-soft text-status-stale" };
-  if (status === "ready") return { label: "Aktif", className: "border-status-safe/25 bg-status-safe-soft text-status-safe" };
-  if (status === "unavailable") return { label: "Tidak Tersedia", className: "border-status-warn/35 bg-status-warn-soft text-status-warn" };
-  return { label: "Memuat", className: "border-primary-strong/25 bg-primary-soft text-primary-strong" };
-}
-
 export function HazardInspectorPanel({
   selectedMember,
   selectedEarthquake,
@@ -66,7 +60,6 @@ export function HazardInspectorPanel({
   parentFamily,
   showHazardLayer,
   showMemberLayer,
-  memberCount,
   volcanoCount,
   earthquakeCount,
   magmaStatus,
@@ -79,52 +72,54 @@ export function HazardInspectorPanel({
   onToggleMemberLayer,
   onSelectHazard,
   onClearEarthquake,
+  sectionMode = "all",
 }: HazardInspectorPanelProps) {
   const eqShareUrl = getSafeHttpsUrl(selectedEarthquake?.shareUrl);
+  const showControls = sectionMode === "all" || sectionMode === "controls";
+  const showMember =
+    sectionMode === "all" ||
+    sectionMode === "details" ||
+    sectionMode === "member";
+  const showSources =
+    sectionMode === "all" ||
+    sectionMode === "details" ||
+    sectionMode === "sources";
 
   return (
     <div className="space-y-4">
-      <section className="rounded-lg border border-border bg-surface p-4">
-        <h2 className="text-sm font-bold text-navy">
-          Kontrol Layer Peta &amp; WMS VSI
-        </h2>
-        <p className="mt-1 text-xs text-muted">
-          Aktifkan layer WMS geohazard VSI ESDM, titik resmi MAGMA Indonesia, dan marker warga.
-        </p>
+      {showControls ? (
+      <section className="cuak-liquid-glass-sub relative z-10 p-4">
+        <CardTitleWithInfo
+          title="Kontrol Layer Peta & WMS VSI"
+          description="Aktifkan layer WMS geohazard VSI ESDM, titik resmi MAGMA Indonesia, dan marker warga."
+          compact
+        />
 
         <div className="mt-3 space-y-2.5">
           {VSI_WMS_CATALOG.map((spec) => {
             const isEnabled = enabledWmsLayers.includes(spec.qualifiedName);
             const status = wmsStatusMap[spec.qualifiedName];
-            const badge = getWmsStatusMeta(isEnabled, status);
 
             return (
               <div
                 key={spec.qualifiedName}
-                className="rounded-lg border border-border bg-canvas/50 p-2.5"
+                className="cuak-liquid-glass-sub rounded-xl px-3"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-xs font-semibold text-navy">
-                    <input
-                      type="checkbox"
-                      checked={isEnabled}
-                      onChange={() => onToggleWmsLayer(spec.qualifiedName)}
-                      className="h-4 w-4 accent-primary-strong"
-                    />
-                    <span>VSI WMS: {spec.label}</span>
-                  </label>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}
-                  >
-                    {badge.label}
-                  </span>
-                </div>
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs font-semibold text-navy">
+                  <input
+                    type="checkbox"
+                    checked={isEnabled}
+                    onChange={() => onToggleWmsLayer(spec.qualifiedName)}
+                    className="h-4 w-4 accent-primary-strong"
+                  />
+                  <span>VSI WMS: {spec.label}</span>
+                </label>
 
                 {isEnabled && status === "unavailable" ? (
                   <button
                     type="button"
                     onClick={() => onRetryWmsLayer(spec.qualifiedName)}
-                    className="mt-2 min-h-11 w-full rounded-lg border border-status-warn/40 bg-surface px-3 text-xs font-semibold text-status-warn hover:border-navy hover:text-navy"
+                    className="cuak-liquid-btn mb-2.5 min-h-11 w-full px-3 text-xs font-semibold text-status-warn hover:text-navy"
                   >
                     Coba Muat Ulang Layer WMS
                   </button>
@@ -133,7 +128,7 @@ export function HazardInspectorPanel({
             );
           })}
 
-          <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border bg-canvas/50 px-3 text-xs font-semibold text-navy">
+          <label className="cuak-liquid-glass-sub flex min-h-11 cursor-pointer items-center gap-2 rounded-xl px-3 text-xs font-semibold text-navy">
             <input
               type="checkbox"
               checked={showHazardLayer}
@@ -143,22 +138,25 @@ export function HazardInspectorPanel({
             <span>Titik Gunung Api &amp; Gempa MAGMA</span>
           </label>
 
-          <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border bg-canvas/50 px-3 text-xs font-semibold text-navy">
+          <label className="cuak-liquid-glass-sub flex min-h-11 cursor-pointer items-center gap-2 rounded-xl px-3 text-xs font-semibold text-navy">
             <input
               type="checkbox"
               checked={showMemberLayer}
               onChange={(e) => onToggleMemberLayer(e.target.checked)}
               className="h-4 w-4 accent-primary-strong"
             />
-            <span>Marker GPS Warga ({memberCount})</span>
+            <span>Marker GPS Warga</span>
           </label>
         </div>
       </section>
+      ) : null}
 
+      {showMember ? (
+        <>
       {selectedEarthquake ? (
         <section
           aria-label="Detail gempabumi MAGMA terpilih"
-          className="rounded-lg border border-border bg-surface p-4"
+          className="cuak-liquid-glass-sub p-4"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
@@ -174,7 +172,7 @@ export function HazardInspectorPanel({
               <button
                 type="button"
                 onClick={onClearEarthquake}
-                className="min-h-11 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-navy hover:border-navy"
+                className="cuak-liquid-btn min-h-11 px-3.5 text-xs font-semibold text-navy hover:text-primary-strong"
               >
                 Tutup
               </button>
@@ -218,7 +216,7 @@ export function HazardInspectorPanel({
         </section>
       ) : null}
 
-      <section className="rounded-lg border border-border bg-surface p-4">
+      <section className="cuak-liquid-glass-sub p-4">
         <h2 className="text-sm font-bold text-navy">Detail Marker Warga Terpilih</h2>
         {selectedMember ? (
           <div className="mt-3 space-y-2.5 text-sm">
@@ -249,7 +247,7 @@ export function HazardInspectorPanel({
             {parentFamily ? (
               <Link
                 href={`/families/${parentFamily.id}`}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-navy hover:border-primary-strong hover:text-primary-strong"
+                className="cuak-liquid-btn inline-flex min-h-11 w-full items-center justify-center px-3 text-xs font-semibold text-navy hover:text-primary-strong"
               >
                 Buka Detail {parentFamily.name}
               </Link>
@@ -261,24 +259,18 @@ export function HazardInspectorPanel({
           </p>
         )}
       </section>
+        </>
+      ) : null}
 
-      <section className="rounded-lg border border-border bg-surface p-4">
+      {showSources ? (
+      <section className="cuak-liquid-glass-sub p-4">
         <h2 className="text-sm font-bold text-navy">
           Sumber &amp; Atribusi Data Resmi
         </h2>
 
         <div className="mt-3 space-y-3">
-          <div className="rounded-lg border border-border bg-canvas p-2.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <span className="font-bold text-navy">MAGMA Open API v2 (ESDM)</span>
-              <span className="rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[10px] font-semibold text-navy">
-                {magmaStatus.sourceStatus === "live"
-                  ? "LIVE"
-                  : magmaStatus.sourceStatus === "cached"
-                    ? "CACHE"
-                    : magmaStatus.sourceStatus.toUpperCase()}
-              </span>
-            </div>
+          <div className="cuak-liquid-glass-sub rounded-xl p-2.5 text-xs">
+            <span className="font-bold text-navy">MAGMA Open API v2 (ESDM)</span>
             <p className="mt-1 text-ink">
               Gunung Api: <span className="font-mono font-semibold">{volcanoCount}</span> titik | Gempa Bumi:{" "}
               <span className="font-mono font-semibold">{earthquakeCount}</span> kejadian
@@ -288,39 +280,28 @@ export function HazardInspectorPanel({
             </p>
           </div>
 
-          {VSI_WMS_CATALOG.map((spec) => {
-            const isEnabled = enabledWmsLayers.includes(spec.qualifiedName);
-            const status = wmsStatusMap[spec.qualifiedName];
-            const badge = getWmsStatusMeta(isEnabled, status);
-
-            return (
-              <div
-                key={spec.qualifiedName}
-                className="rounded-lg border border-border bg-canvas p-2.5 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="font-bold text-navy">
-                    Badan Geologi / VSI ESDM
-                  </span>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}
-                  >
-                    {badge.label}
-                  </span>
-                </div>
-                <p className="mt-1 font-mono text-[11px] text-ink">
-                  Layer: {spec.qualifiedName}
-                </p>
-                <p className="mt-0.5 font-mono text-[11px] text-muted">
-                  Pemeriksaan klien:{" "}
-                  {wmsCheckedAt ? formatTimeWib(wmsCheckedAt) : "Menunggu respons tile"}
-                </p>
-              </div>
-            );
-          })}
+          {VSI_WMS_CATALOG.filter((spec) =>
+            enabledWmsLayers.includes(spec.qualifiedName)
+          ).map((spec) => (
+            <div
+              key={spec.qualifiedName}
+              className="cuak-liquid-glass-sub rounded-xl p-2.5 text-xs"
+            >
+              <span className="font-bold text-navy">
+                Badan Geologi / VSI ESDM
+              </span>
+              <p className="mt-1 font-mono text-[11px] text-ink">
+                Layer: {spec.qualifiedName}
+              </p>
+              <p className="mt-0.5 font-mono text-[11px] text-muted">
+                Pemeriksaan klien:{" "}
+                {wmsCheckedAt ? formatTimeWib(wmsCheckedAt) : "Menunggu respons tile"}
+              </p>
+            </div>
+          ))}
 
           {volcanoCount === 0 && selectedHazard ? (
-            <div className="rounded-lg border border-border bg-canvas p-3 text-xs">
+            <div className="rounded-xl border border-white/75 bg-white/50 p-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <span className="font-bold text-navy">
                   Referensi Jarak Lokal (Fallback)
@@ -366,6 +347,7 @@ export function HazardInspectorPanel({
           ) : null}
         </div>
       </section>
+      ) : null}
     </div>
   );
 }

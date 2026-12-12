@@ -35,11 +35,14 @@ export async function GET(
 
   try {
     const tile = await fetchCartoPositronTile(parsed);
+    const hasCartoKey = Boolean(process.env.CARTO_API_KEY?.trim());
     return new NextResponse(Buffer.from(tile.bytes), {
       status: 200,
       headers: {
         "Content-Type": tile.contentType,
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": hasCartoKey
+          ? "private, max-age=3600"
+          : "no-store, no-cache, must-revalidate, private",
         "X-Content-Type-Options": "nosniff",
       },
     });

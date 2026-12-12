@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CloseXIcon, RefreshSpinIcon, SosBeaconIcon } from "@/components/ui/Icons";
+import { AmbientGlassBackdrop } from "@/components/ui/AmbientGlassBackdrop";
+import { ArrowUpRightIcon, CloseXIcon, RefreshSpinIcon, SosBeaconIcon } from "@/components/ui/Icons";
 import { Select } from "@/components/ui/Select";
 import { EmptyPanel } from "@/components/ui/StateViews";
 import {
@@ -21,7 +22,7 @@ import type { BroadcastBatchRecord } from "@/types/cuak";
 
 const PAGE_SIZE = 4;
 
-export function BroadcastHistoryView() {
+export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean }) {
   const { broadcastBatches, addBroadcastBatch, updateBroadcastBatch } =
     useConsole();
   const [statusFilter, setStatusFilter] = useState<"all" | "has_failed" | "clean">(
@@ -188,13 +189,20 @@ export function BroadcastHistoryView() {
     }
   }
 
+  const filterSelectId = embedded
+    ? "embedded-history-status-filter"
+    : "history-status-filter";
+  const HeadingTag = embedded ? "h2" : "h1";
+
   return (
-    <div className="space-y-6">
+    <div className="relative space-y-6">
+      {!embedded ? <AmbientGlassBackdrop /> : null}
+
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-navy">
+          <HeadingTag className={embedded ? "text-xl font-bold text-navy" : "text-2xl font-bold text-navy"}>
             Riwayat &amp; Status Pengiriman Broadcast
-          </h1>
+          </HeadingTag>
           <p className="mt-1 text-sm text-muted">
             Log audit setiap batch SMS dan status gateway httpSMS. Pengiriman ulang hanya diizinkan untuk penerima berstatus gagal definitif setelah konfirmasi operator.
           </p>
@@ -205,54 +213,50 @@ export function BroadcastHistoryView() {
             type="button"
             disabled={syncingList}
             onClick={syncFromServer}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2 text-sm font-semibold text-navy hover:border-navy disabled:opacity-50"
+            className="cuak-liquid-btn inline-flex min-h-11 items-center gap-2 px-4 py-2 text-sm font-semibold text-navy hover:text-primary-strong disabled:opacity-50"
           >
-            <RefreshSpinIcon
-              className={`h-4 w-4 ${syncingList ? "animate-spin" : ""}`}
-            />
+            <RefreshSpinIcon className={`h-4 w-4 ${syncingList ? "animate-spin" : ""}`} />
             <span>{syncingList ? "Menyinkronkan..." : "Sinkronkan Log"}</span>
           </button>
 
-          <Link
-            href="/broadcast"
-            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary-strong px-4 py-2 text-sm font-semibold text-white hover:bg-navy"
-          >
-            Buat Broadcast Baru
-          </Link>
+          {!embedded ? (
+            <Link
+              href="/broadcast"
+              className="cuak-liquid-btn-primary inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold text-white"
+            >
+              <span>Buat Broadcast Baru</span>
+              <ArrowUpRightIcon className="h-4 w-4 shrink-0" />
+            </Link>
+          ) : null}
         </div>
       </div>
 
       {syncError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-warn/35 bg-status-warn-soft p-3.5 text-xs text-ink"
+          className="cuak-liquid-glass cuak-glass-tone-warn flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs text-ink"
         >
           <div className="flex items-start gap-2">
             <SosBeaconIcon className="mt-0.5 h-4 w-4 shrink-0 text-status-warn" />
-            <span>
-              {syncError} Data riwayat lokal yang sudah dimuat tetap ditampilkan.
-            </span>
+            <span>{syncError} Data riwayat lokal yang sudah dimuat tetap ditampilkan.</span>
           </div>
           <button
             type="button"
             onClick={syncFromServer}
-            className="min-h-11 rounded-lg border border-status-warn/40 bg-surface px-3 text-xs font-semibold text-status-warn hover:border-navy hover:text-navy"
+            className="cuak-liquid-btn min-h-10 px-3.5 text-xs font-semibold text-status-warn hover:text-navy"
           >
             Coba Sinkronkan Lagi
           </button>
         </div>
       ) : null}
 
-      <section className="rounded-lg border border-border bg-surface p-4">
+      <section className="cuak-liquid-glass relative z-20 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <label
-            htmlFor="history-status-filter"
-            className="text-xs font-semibold text-navy"
-          >
+          <label htmlFor={filterSelectId} className="text-xs font-semibold text-navy">
             Filter Hasil Batch
           </label>
           <Select<"all" | "has_failed" | "clean">
-            id="history-status-filter"
+            id={filterSelectId}
             value={statusFilter}
             options={[
               { value: "all", label: `Semua Batch (${broadcastBatches.length})` },
@@ -263,6 +267,7 @@ export function BroadcastHistoryView() {
               setStatusFilter(value);
               setCurrentPage(1);
             }}
+            variant="glass"
             className="w-full sm:w-64"
           />
         </div>
@@ -270,6 +275,7 @@ export function BroadcastHistoryView() {
 
       {paginated.length === 0 ? (
         <EmptyPanel
+          variant="glass"
           title="Belum ada riwayat batch pada filter ini"
           description="Ubah filter hasil batch atau kirim broadcast baru."
           actionLabel="Tampilkan Semua Batch"
@@ -295,7 +301,7 @@ export function BroadcastHistoryView() {
             />
           ))}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-xs text-muted">
+          <div className="cuak-liquid-glass flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs text-muted">
             <span>
               Halaman {safePage} dari {totalPages} ({filteredBatches.length} batch)
             </span>
@@ -304,7 +310,7 @@ export function BroadcastHistoryView() {
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="min-h-11 rounded-lg border border-border px-3 font-semibold text-navy disabled:opacity-50"
+                className="cuak-liquid-btn min-h-10 px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
               >
                 Sebelumnya
               </button>
@@ -312,7 +318,7 @@ export function BroadcastHistoryView() {
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="min-h-11 rounded-lg border border-border px-3 font-semibold text-navy disabled:opacity-50"
+                className="cuak-liquid-btn min-h-10 px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
               >
                 Berikutnya
               </button>
@@ -322,12 +328,12 @@ export function BroadcastHistoryView() {
       )}
 
       {resendTargetBatch ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-obsidian/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-obsidian/45 p-4 backdrop-blur-xs">
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="resend-modal-title"
-            className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-lg"
+            className="cuak-glass-panel w-full max-w-md rounded-2xl p-6"
           >
             <div className="flex items-start justify-between gap-2">
               <h2
@@ -341,13 +347,13 @@ export function BroadcastHistoryView() {
                 disabled={resending}
                 aria-label="Tutup dialog"
                 onClick={() => setResendTargetBatch(null)}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border text-ink disabled:opacity-50"
+                className="cuak-liquid-btn inline-flex h-10 w-10 items-center justify-center text-ink hover:text-navy disabled:opacity-50"
               >
                 <CloseXIcon />
               </button>
             </div>
 
-            <p className="mt-3 text-sm text-ink">
+            <p className="cuak-glass-inset mt-3 rounded-xl p-3 text-sm text-ink">
               Hanya <strong>{resendTargetBatch.summary.failed}</strong> penerima berstatus{" "}
               <strong>Failed</strong> pada batch{" "}
               <span className="font-mono font-semibold">
@@ -359,7 +365,7 @@ export function BroadcastHistoryView() {
             {resendError ? (
               <div
                 role="alert"
-                className="mt-3 flex items-start gap-2 rounded-lg border border-status-sos/30 bg-status-sos-soft p-3 text-xs text-status-sos"
+                className="cuak-liquid-glass-sub cuak-glass-tone-critical mt-3 flex items-start gap-2 p-3 text-xs text-status-sos"
               >
                 <SosBeaconIcon className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{resendError}</span>
@@ -371,7 +377,7 @@ export function BroadcastHistoryView() {
                 type="button"
                 disabled={resending}
                 onClick={() => setResendTargetBatch(null)}
-                className="min-h-11 rounded-lg border border-border px-4 text-sm font-semibold text-navy disabled:opacity-50"
+                className="cuak-liquid-btn min-h-11 px-4 text-sm font-semibold text-navy hover:text-primary-strong disabled:opacity-50"
               >
                 Batal
               </button>
@@ -379,7 +385,7 @@ export function BroadcastHistoryView() {
                 type="button"
                 disabled={resending}
                 onClick={handleConfirmResendFailed}
-                className="min-h-11 rounded-lg bg-status-sos px-4 text-sm font-semibold text-white hover:bg-navy disabled:opacity-60"
+                className="cuak-liquid-btn-sos min-h-11 px-4 text-sm font-bold text-status-sos disabled:opacity-60"
               >
                 {resending ? "Mengirim Ulang..." : "Kirim Ulang Gagal Saja"}
               </button>
