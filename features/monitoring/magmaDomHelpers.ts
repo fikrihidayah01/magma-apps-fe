@@ -23,7 +23,7 @@ function makeEl<K extends keyof HTMLElementTagNameMap>(
 
 const VOLCANO_GIF_BY_LEVEL: Record<MagmaVolcanoItem["alertLevel"], string> = {
   normal: "/images/markers/volcano-normal.gif",
-  waspada: "/images/markers/volcano-waspada.gif",
+  waspada: "/images/markers/volcano-yellow.gif",
   siaga: "/images/markers/volcano-siaga.gif",
   awas: "/images/markers/volcano-awas.gif",
 };

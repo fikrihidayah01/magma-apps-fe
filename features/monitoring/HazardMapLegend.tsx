@@ -4,7 +4,7 @@ import Image from "next/image";
 
 const MAGMA_VOLCANO_LEGEND = [
   { label: "G. Api Lv. I Normal", icon: "/images/markers/volcano-normal.gif", textClass: "text-status-safe" },
-  { label: "Lv. II Waspada", icon: "/images/markers/volcano-waspada.gif", textClass: "text-status-warn" },
+  { label: "Lv. II Waspada", icon: "/images/markers/volcano-yellow.gif", textClass: "text-status-warn" },
   { label: "Lv. III Siaga", icon: "/images/markers/volcano-siaga.gif", textClass: "text-primary-strong" },
   { label: "Lv. IV Awas", icon: "/images/markers/volcano-awas.gif", textClass: "text-status-sos" },
 ] as const;

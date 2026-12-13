@@ -8,95 +8,31 @@ import {
 } from "@/lib/geo/memberCluster";
 import type {
   FamilyMemberRecord,
-  MagmaAlertLevel,
   MagmaHazardRecord,
-  MagmaHazardType,
   RegionFilterState,
 } from "@/types/cuak";
+import {
+  createDistanceBadgeIcon,
+  createGifPinBadge,
+  getHazardPalette,
+  makeDomEl as makeEl,
+  resolveHazardGifSrc,
+  type HazardPalette,
+} from "./leafletMarkerBadges";
+
+export {
+  createDistanceBadgeIcon,
+  createGifPinBadge,
+  getHazardPalette,
+  type HazardPalette,
+};
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-
-export interface HazardPalette {
-  fg: string;
-  soft: string;
-  badgeLabel: string;
-}
-
-export function getHazardPalette(level: MagmaAlertLevel): HazardPalette {
-  switch (level) {
-    case "awas":
-      return { fg: "#b91c1c", soft: "#fef2f2", badgeLabel: "AWAS" };
-    case "siaga":
-      return { fg: "#b83d0a", soft: "#fff4ee", badgeLabel: "SIAGA" };
-    case "waspada":
-      return { fg: "#b45309", soft: "#fffbeb", badgeLabel: "WASPADA" };
-    case "normal":
-    default:
-      return { fg: "#167e6c", soft: "#ecfdf5", badgeLabel: "NORMAL" };
-  }
-}
-
-function makeEl<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  styles: Partial<CSSStyleDeclaration>,
-  text?: string
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  Object.assign(el.style, styles);
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
 
 function makeSvgNode(tag: string, attrs: Record<string, string>): SVGElement {
   const node = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
   return node;
-}
-
-function resolveHazardGifSrc(type: MagmaHazardType, level: MagmaAlertLevel): string {
-  if (type === "volcano") {
-    return `/images/markers/volcano-${level}.gif`;
-  }
-  if (type === "earthquake") {
-    return level === "awas"
-      ? "/images/markers/earthquake-tsunami.gif"
-      : "/images/markers/earthquake.gif";
-  }
-  if (type === "tsunami") {
-    return "/images/markers/tsunami.gif";
-  }
-  return "/images/markers/landslide.gif";
-}
-
-/** Create an animated GIF marker wrapper with optional active selection ring. */
-export function createGifPinBadge(src: string, size: number, isSelected: boolean): HTMLDivElement {
-  const img = document.createElement("img");
-  img.src = src;
-  img.alt = "";
-  img.width = size;
-  img.height = size;
-  img.setAttribute("aria-hidden", "true");
-  Object.assign(img.style, {
-    width: `${size}px`,
-    height: `${size}px`,
-    objectFit: "contain",
-    display: "block",
-    filter: "drop-shadow(0 2px 5px rgba(17, 26, 74, 0.34))",
-  });
-  const pin = makeEl("div", {
-    width: `${size + 4}px`,
-    height: `${size + 4}px`,
-    borderRadius: "9999px",
-    backgroundColor: isSelected ? "rgba(255, 255, 255, 0.88)" : "transparent",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    boxShadow: isSelected
-      ? "0 0 0 2.5px #111a4a, 0 4px 10px rgba(17, 26, 74, 0.3)"
-      : "none",
-  });
-  pin.appendChild(img);
-  return pin;
 }
 
 export function createTooltipElement(text: string): HTMLSpanElement {
@@ -210,24 +146,6 @@ export function createClusterMarkerIcon(cluster: MemberCluster): L.DivIcon {
   root.appendChild(circle);
   root.appendChild(label);
   return L.divIcon({ html: root, className: "cuak-div-icon", iconSize: [0, 0], iconAnchor: [0, 0], popupAnchor: [0, -22] });
-}
-
-export function createDistanceBadgeIcon(label: string): L.DivIcon {
-  const badge = makeEl("div", {
-    display: "inline-block",
-    transform: "translate(-50%, -50%)",
-    backgroundColor: "rgba(255, 255, 255, 0.96)",
-    border: "1.5px solid #111a4a",
-    borderRadius: "9999px",
-    padding: "2px 8px",
-    fontSize: "11px",
-    fontWeight: "700",
-    color: "#111a4a",
-    whiteSpace: "nowrap",
-    boxShadow: "0 2px 6px rgba(17, 26, 74, 0.16)",
-    pointerEvents: "none",
-  }, label);
-  return L.divIcon({ html: badge, className: "cuak-div-icon", iconSize: [0, 0], iconAnchor: [0, 0] });
 }
 
 function createPopupPill(text: string, color: string, backgroundColor: string) {
