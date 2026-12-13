@@ -266,6 +266,9 @@ export type BackendMonitoringDashboardPayload = z.infer<
 export const backendMonitoringMemberSchema = z.object({
   user_id: z.string().min(1),
   display_name: z.string(),
+  phone_e164: z.string().nullable().optional(),
+  masked_phone: z.string().nullable().optional(),
+  emergency_contact: z.string().nullable().optional(),
   district_id: z.string(),
   lat: z.number().finite().min(-90).max(90),
   lng: z.number().finite().min(-180).max(180),

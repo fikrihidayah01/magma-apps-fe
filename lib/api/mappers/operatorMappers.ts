@@ -197,9 +197,11 @@ export function mapBackendMemberToFamilyMemberRecord(
   regionIndex?: RegionLookupMap
 ): FamilyMemberRecord {
   const distMeta = regionIndex?.get(member.district_id);
+  const maskedPhone = member.phone_e164?.trim() || member.masked_phone?.trim() || null;
+  const emergencyContact = member.emergency_contact?.trim() || null;
   return {
     id: member.user_id, userId: member.user_id, displayName: member.display_name,
-    maskedPhone: null, hasSmsConsent: false,
+    maskedPhone, emergencyContact, hasSmsConsent: false,
     safetyStatus: mapSafetyStatus(member.safety_status),
     checkInNote: null, checkInAt: null,
     geoRisk: mapHazardExposure(member.hazard_exposure), exposedHazardTitle: null,

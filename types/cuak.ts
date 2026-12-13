@@ -66,6 +66,7 @@ export interface FamilyMemberRecord {
   userId: string;
   displayName: string;
   maskedPhone: string | null;
+  emergencyContact?: string | null;
   hasSmsConsent: boolean;
   safetyStatus: SafetyStatus;
   checkInNote: string | null;

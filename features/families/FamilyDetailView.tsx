@@ -297,9 +297,20 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
                   <h3 className="text-sm font-bold text-navy">
                     {member.displayName}
                   </h3>
-                  <p className="mt-0.5 font-mono text-xs text-muted">
-                    Kontak: {member.maskedPhone ?? "Tidak tersedia"}
-                  </p>
+                  {member.maskedPhone ? (
+                    <p className="mt-0.5 font-mono text-xs text-muted">
+                      Kontak: {member.maskedPhone}
+                    </p>
+                  ) : null}
+                  {member.emergencyContact ? (
+                    <p className="mt-0.5 font-mono text-xs text-muted">
+                      Kontak Darurat: {member.emergencyContact}
+                    </p>
+                  ) : !member.maskedPhone ? (
+                    <p className="mt-0.5 font-mono text-xs text-muted">
+                      Kontak: Tidak tersedia
+                    </p>
+                  ) : null}
                 </div>
 
                 <div className="mt-3 flex flex-wrap gap-1.5">

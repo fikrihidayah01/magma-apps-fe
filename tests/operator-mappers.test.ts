@@ -290,7 +290,34 @@ describe("Operator Zod Schemas & DTO Mappers", () => {
       const detail = mapBackendFamilyDetailToOperatorDetail(parsedDetail.data);
       assert.equal(detail.family.coverageComplete, false);
       assert.equal(detail.members[0].maskedPhone, null);
+      assert.equal(detail.members[0].emergencyContact, null);
       assert.equal(detail.members[0].hasSmsConsent, false);
+
+      const withContacts = backendMonitoringFamilyDetailPayloadSchema.parse({
+        id: "fam-2",
+        name: "Developer Family",
+        coverage_complete: true,
+        safety_status: "sos",
+        visible_members: 1,
+        members: [
+          {
+            user_id: "u-2",
+            display_name: "Fahmi Mfd",
+            phone_e164: " ",
+            emergency_contact: "+6285717678317",
+            district_id: "kec-pronojiwo",
+            lat: -7.9415,
+            lng: 112.6125,
+            recorded_at: "2026-12-13T16:18:00Z",
+            safety_status: "sos",
+            location_freshness: "fresh",
+            hazard_exposure: "unknown",
+          },
+        ],
+      });
+      const mappedContacts = mapBackendFamilyDetailToOperatorDetail(withContacts);
+      assert.equal(mappedContacts.members[0].maskedPhone, null);
+      assert.equal(mappedContacts.members[0].emergencyContact, "+6285717678317");
 
       const circle = mapBackendFamilySummaryToCircle(
         detail.family,
