@@ -1,9 +1,8 @@
-import { backendRequest, isBackendConfigured } from "@/lib/api/server";
+import { BackendApiError, backendRequest, isBackendConfigured } from "@/lib/api/server";
 import {
   backendOperatorRegionsPayloadSchema,
   type BackendOperatorRegion,
 } from "@/lib/auth/backendSchemas";
-import { OPERATIONAL_REGIONS } from "@/lib/data/operatorRegions";
 import type { OperatorSession } from "@/types/cuak";
 
 export interface AiScopeCheckResult {
@@ -18,12 +17,7 @@ function isKecamatanInAllowedRegions(
   kecamatanId: string,
   allowedIds: string[]
 ): boolean {
-  if (allowedIds.includes(kecamatanId)) return true;
-  return OPERATIONAL_REGIONS.some(
-    (region) =>
-      allowedIds.includes(region.id) &&
-      region.kecamatan.some((kec) => kec.id === kecamatanId)
-  );
+  return allowedIds.includes(kecamatanId);
 }
 
 async function fetchLiveScopedRegions(
@@ -38,7 +32,13 @@ async function fetchLiveScopedRegions(
     });
     const parsed = backendOperatorRegionsPayloadSchema.safeParse(res.payload);
     return parsed.success ? parsed.data.regions : null;
-  } catch {
+  } catch (error: unknown) {
+    if (
+      error instanceof BackendApiError &&
+      (error.status === 503 || error.status === 401)
+    ) {
+      throw error;
+    }
     return null;
   }
 }
@@ -132,32 +132,6 @@ async function isLiveRegionInOperatorScope(
     ) {
       return { allowed: true };
     }
-    const staticKab = OPERATIONAL_REGIONS.find((r) => r.id === input.kabupatenId);
-    if (staticKab) {
-      return {
-        allowed: staticKab.kecamatan.some((k) => k.id === input.kecamatanId),
-      };
-    }
-    if (
-      OPERATIONAL_REGIONS.some((r) =>
-        r.kecamatan.some((k) => k.id === input.kecamatanId)
-      )
-    ) {
-      return { allowed: false };
-    }
-  } else {
-    const staticKab = OPERATIONAL_REGIONS.find((r) => r.id === input.kabupatenId);
-    if (
-      staticKab &&
-      staticKab.kecamatan.some((k) => allowedIds.includes(k.id))
-    ) {
-      return {
-        allowed:
-          input.kecamatanId === "all" || allowedIds.includes(input.kecamatanId),
-        kabupatenLevel: "city",
-        allowedCityIds: [staticKab.id],
-      };
-    }
   }
 
   if (isBackendConfigured() && operatorToken) {
@@ -180,6 +154,10 @@ export async function isRegionInOperatorScope(
     return isLiveRegionInOperatorScope(input, session, operatorToken);
   }
 
+  if (session.allowedKabupatenIds.length === 0) {
+    return { allowed: false };
+  }
+
   if (input.kabupatenId === "all") {
     if (input.kecamatanId === "all") return { allowed: true };
     return {
@@ -191,18 +169,10 @@ export async function isRegionInOperatorScope(
   }
 
   if (session.allowedKabupatenIds.includes(input.kabupatenId)) {
-    if (input.kecamatanId === "all") return { allowed: true };
-    const kab = OPERATIONAL_REGIONS.find((r) => r.id === input.kabupatenId);
-    if (!kab) {
-      return {
-        allowed:
-          input.kecamatanId === input.kabupatenId ||
-          session.allowedKabupatenIds.includes(input.kecamatanId),
-      };
-    }
     return {
       allowed:
-        kab.kecamatan.some((k) => k.id === input.kecamatanId) ||
+        input.kecamatanId === "all" ||
+        input.kecamatanId === input.kabupatenId ||
         session.allowedKabupatenIds.includes(input.kecamatanId),
     };
   }

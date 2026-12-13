@@ -1,4 +1,5 @@
 import {
+  isUuidString,
   stripLeadingSimulationPrefix,
   type BackendBroadcastBatch,
   type BroadcastPreviewFilter,
@@ -9,16 +10,11 @@ import type {
   RegionFilterState,
 } from "@/types/cuak";
 
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
 export function stripSimulationPrefix(message: string): string {
   return stripLeadingSimulationPrefix(message);
 }
 
-export function isUuidString(value: string): boolean {
-  return UUID_REGEX.test(value.trim());
-}
+export { isUuidString };
 
 export function buildBackendMonitoringFilter(
   filter: RegionFilterState,
@@ -56,6 +52,8 @@ export function buildBackendMonitoringFilter(
   }
   if (
     filter.useRadiusFilter &&
+    filter.radiusCenterLat !== null &&
+    filter.radiusCenterLng !== null &&
     Number.isFinite(filter.radiusCenterLat) &&
     Number.isFinite(filter.radiusCenterLng) &&
     Number.isFinite(filter.radiusKm)

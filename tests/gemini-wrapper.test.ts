@@ -11,8 +11,11 @@ import {
   generateEvacuationAnalysis,
   type GenerateContentFn,
 } from "@/lib/ai/geminiClient";
-import { SimulationDataAdapter } from "@/lib/ai/knowledgeAdapter";
-import { OPERATOR_PROFILES } from "@/lib/data/simulationDataset";
+import type {
+  DataContextAdapter,
+  PiiSafeDynamicKnowledge,
+} from "@/lib/ai/knowledgeAdapter";
+import type { OperatorSession } from "@/types/cuak";
 
 let savedEnv: {
   AI_ENABLED?: string;
@@ -42,16 +45,89 @@ afterEach(() => {
   else process.env.GEMINI_API_KEY = savedEnv.GEMINI_API_KEY;
 });
 
-async function getPronojiwoKnowledge() {
-  return new SimulationDataAdapter().getRegionSnapshot({
-    allowedKabupatenIds: ["kab-lumajang", "kab-malang"],
-    kabupatenId: "kab-lumajang",
-    kecamatanId: "kec-pronojiwo",
-    useRadiusFilter: false,
-    radiusKm: 10,
-    radiusCenterLat: -8.203,
-    radiusCenterLng: 112.938,
-  });
+const TEST_OPERATOR_LUMAJANG: OperatorSession = {
+  id: "op-test-lmj-01",
+  name: "Operator PVMBG Lumajang",
+  email: "operator.lumajang@cuak.id",
+  agencyLabel: "Posko PVMBG / BPBD Lumajang",
+  role: "operator",
+  allowedKabupatenIds: ["kab-lumajang", "kab-malang", "kec-pronojiwo", "kec-pasrujambe"],
+  isSimulated: false,
+};
+
+const TEST_MOBILE_USER: OperatorSession = {
+  id: "usr-test-mobile-01",
+  name: "Pengguna Aplikasi Mobile",
+  email: "warga.mobile@cuak.id",
+  agencyLabel: "Pengguna Aplikasi Mobile (Non-Operator)",
+  role: "mobile_user",
+  allowedKabupatenIds: [],
+  isSimulated: false,
+};
+
+function makePronojiwoKnowledge(
+  overrides: Partial<PiiSafeDynamicKnowledge> = {}
+): PiiSafeDynamicKnowledge {
+  return {
+    dataSourceMode: "simulation",
+    regionLabel: "Kab. Lumajang, Kec. Pronojiwo",
+    radiusFilterSummary: { active: false, radiusKm: null },
+    magmaAvailable: true,
+    magmaHazards: [
+      {
+        title: "G. Semeru (Level III Siaga)",
+        type: "volcano",
+        alertLevel: "siaga",
+        kabupatenName: "Kab. Lumajang",
+        recommendedRadiusKm: 8,
+        summary: "Aktivitas vulkanik meningkat.",
+        sourceLabel: "MAGMA Indonesia",
+        updatedAt: "2026-12-10T21:00:00+07:00",
+      },
+    ],
+    aggregateStats: {
+      totalUniqueUsers: 3,
+      totalFamiliesInScope: 1,
+      sosUsers: 1,
+      sosWithStaleGpsCount: 1,
+      unconfirmedUsers: 1,
+      safeUsers: 1,
+      currentGpsUsers: 2,
+      staleGpsUsers: 1,
+      unavailableGpsUsers: 0,
+      exposedUsers: 2,
+      outsideZoneUsers: 1,
+      unknownRiskUsers: 0,
+      latestCheckInAt: null,
+    },
+    kecamatanBreakdown: [
+      {
+        kecamatanName: "Kec. Pronojiwo",
+        totalUsers: 3,
+        sosCount: 1,
+        unconfirmedCount: 1,
+        safeCount: 1,
+        staleGpsCount: 1,
+        exposedCount: 2,
+      },
+    ],
+    poskoList: [
+      {
+        name: "Posko Lapangan Pronojiwo",
+        kecamatanName: "Kec. Pronojiwo",
+        capacityTotal: 250,
+        capacityAvailable: 140,
+        accessStatus: "open",
+        officialRouteLabel: "Jalur Selatan Pronojiwo",
+        officialRouteVerified: true,
+        verificationStatus: "verified",
+        sourceLabel: "BPBD Lumajang",
+        updatedAt: "2026-12-10T21:00:00+07:00",
+      },
+    ],
+    telemetryUnavailable: false,
+    ...overrides,
+  };
 }
 
 function buildSameOriginPostRequest(
@@ -73,7 +149,7 @@ function buildSameOriginPostRequest(
 
 describe("Gemini Wrapper & AI Route Handlers", () => {
   it("generateEvacuationAnalysis reconciles hallucinated and unverified shelters to candidate_unverified", async () => {
-    const knowledge = await getPronojiwoKnowledge();
+    const knowledge = makePronojiwoKnowledge();
     const mockGemini: GenerateContentFn = async () => ({
       text: JSON.stringify({
         situationSummary:
@@ -84,7 +160,7 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
         ],
         evacuationCandidates: [
           {
-            poskoName: "Posko Lapangan Pronojiwo (Simulasi)",
+            poskoName: "Posko Lapangan Pronojiwo",
             kecamatanName: "Kec. Pronojiwo",
             verificationStatus: "verified",
             rationale: "Posko terverifikasi dengan jalur resmi terbuka.",
@@ -100,8 +176,8 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
         ],
         recommendedCategory: "evacuation_instruction",
         recommendedCategoryReason: "Terdapat posko dan jalur resmi terverifikasi.",
-        informationSources: ["MAGMA Indonesia (Simulasi MVP)"],
-        dataLimitations: ["Data menggunakan skenario simulasi."],
+        informationSources: ["MAGMA Indonesia"],
+        dataLimitations: ["Data terbatas pada cakupan wilayah aktif."],
       }),
     });
 
@@ -120,8 +196,42 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
     );
   });
 
+  it("supports aid_info across generateEvacuationAnalysis and generateBroadcastTemplate", async () => {
+    const liveKnowledge = makePronojiwoKnowledge({
+      dataSourceMode: "live_backend",
+      poskoList: [],
+    });
+
+    const analysis = await generateEvacuationAnalysis(liveKnowledge, async () => ({
+      text: JSON.stringify({
+        situationSummary: "Ringkasan wilayah Pronojiwo.",
+        prioritySummary: "Koordinasi bantuan bagi warga terdampak.",
+        proposedOperatorActions: ["Sampaikan informasi layanan bantuan resmi."],
+        evacuationCandidates: [],
+        recommendedCategory: "aid_info",
+        recommendedCategoryReason: "Diperlukan penyampaian informasi bantuan warga.",
+        informationSources: ["Backend Live Find My CUAK"],
+        dataLimitations: ["Daftar posko terverifikasi belum tersedia di backend."],
+      }),
+    }));
+    assert.equal(analysis.recommendedCategory, "aid_info");
+
+    const tpl = await generateBroadcastTemplate(liveKnowledge, "aid_info", async () => ({
+      text: JSON.stringify({
+        category: "aid_info",
+        internalTitle: "Informasi Bantuan Kec. Pronojiwo",
+        messageBody:
+          "Informasi bantuan resmi untuk warga Kec. Pronojiwo: koordinasi bantuan logistik dan layanan kesehatan tersedia melalui posko BPBD setempat.",
+        groundingNotes: ["Konteks wilayah Kec. Pronojiwo."],
+        warnings: ["Verifikasi jadwal distribusi lokal bersama petugas."],
+      }),
+    }));
+    assert.equal(tpl.category, "aid_info");
+    assert.equal(tpl.segmentCount, 1);
+  });
+
   it("generateBroadcastTemplate normalizes simulation prefix before max-length & segment computation", async () => {
-    const knowledge = await getPronojiwoKnowledge();
+    const knowledge = makePronojiwoKnowledge();
     const bodyWithoutPrefix =
       "Warga Kec. Pronojiwo harap waspada peningkatan aktivitas G. Semeru Level III Siaga. Gunakan jalur selatan menuju Posko Lapangan Pronojiwo sesuai arahan petugas.";
     const mockGemini: GenerateContentFn = async () => ({
@@ -129,8 +239,8 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
         category: "evacuation_instruction",
         internalTitle: "Arahan Evakuasi Pronojiwo",
         messageBody: bodyWithoutPrefix,
-        groundingNotes: ["Mengacu pada Posko Lapangan Pronojiwo (Simulasi)."],
-        warnings: ["Data simulasi."],
+        groundingNotes: ["Mengacu pada Posko Lapangan Pronojiwo."],
+        warnings: ["Perlu verifikasi rute lapangan."],
       }),
     });
 
@@ -158,7 +268,7 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
   });
 
   it("generateBroadcastTemplate retries transient 503 once and maps persistent 503 to status 503", async () => {
-    const knowledge = await getPronojiwoKnowledge();
+    const knowledge = makePronojiwoKnowledge();
     let attempts = 0;
     const flakyRunner: GenerateContentFn = async () => {
       attempts += 1;
@@ -175,8 +285,8 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
           internalTitle: "Peringatan Semeru Pronojiwo",
           messageBody:
             "[SIMULASI CUAK] Warga Kec. Pronojiwo harap waspada aktivitas G. Semeru Level III Siaga. Pantau arahan resmi petugas.",
-          groundingNotes: ["MAGMA Indonesia (Simulasi MVP)"],
-          warnings: ["Data simulasi."],
+          groundingNotes: ["MAGMA Indonesia"],
+          warnings: ["Perlu pemantauan berkala."],
         }),
       };
     };
@@ -201,7 +311,7 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
   });
 
   it("generateBroadcastTemplate maps malformed JSON, placeholders, 429, timeout, and disabled/missing env", async () => {
-    const knowledge = await getPronojiwoKnowledge();
+    const knowledge = makePronojiwoKnowledge();
 
     await assert.rejects(
       () =>
@@ -275,16 +385,25 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
       radiusCenterLng: 112.938,
     };
 
+    const mockAdapter: DataContextAdapter = {
+      mode: "live",
+      getRegionSnapshot: async () =>
+        makePronojiwoKnowledge({
+          dataSourceMode: "live_backend",
+          poskoList: [],
+        }),
+    };
+
     const unauthRes = await handlePostAiAnalyze(
       buildSameOriginPostRequest("/api/ai/analyze", validAnalyzePayload),
-      { getSession: async () => null }
+      { getSession: async () => null, dataAdapter: mockAdapter }
     );
     assert.equal(unauthRes.status, 401);
     assert.equal(unauthRes.headers.get("cache-control"), NO_STORE_HEADERS["Cache-Control"]);
 
     const mobileRes = await handlePostAiAnalyze(
       buildSameOriginPostRequest("/api/ai/analyze", validAnalyzePayload),
-      { getSession: async () => OPERATOR_PROFILES.mobile_denied }
+      { getSession: async () => TEST_MOBILE_USER, dataAdapter: mockAdapter }
     );
     assert.equal(mobileRes.status, 403);
 
@@ -294,7 +413,7 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
         kabupatenId: "kab-sleman",
         kecamatanId: "all",
       }),
-      { getSession: async () => OPERATOR_PROFILES.operator_lumajang }
+      { getSession: async () => TEST_OPERATOR_LUMAJANG, dataAdapter: mockAdapter }
     );
     assert.equal(outOfScopeRes.status, 403);
 
@@ -304,7 +423,7 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
         { ...validAnalyzePayload, category: "hazard_info" },
         { Origin: "https://evil.example" }
       ),
-      { getSession: async () => OPERATOR_PROFILES.operator_lumajang }
+      { getSession: async () => TEST_OPERATOR_LUMAJANG, dataAdapter: mockAdapter }
     );
     assert.equal(crossOriginRes.status, 403);
 
@@ -316,7 +435,8 @@ describe("Gemini Wrapper & AI Route Handlers", () => {
         category: "evacuation_instruction",
       }),
       {
-        getSession: async () => OPERATOR_PROFILES.operator_lumajang,
+        getSession: async () => TEST_OPERATOR_LUMAJANG,
+        dataAdapter: mockAdapter,
         generateContentFn: async () => {
           geminiCalled = true;
           return { text: "{}" };

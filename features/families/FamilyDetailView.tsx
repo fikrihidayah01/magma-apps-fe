@@ -34,18 +34,14 @@ const MEMBER_CARD_TONE = {
 
 export function FamilyDetailView({ familyId }: { familyId: string }) {
   const {
-    dataSource,
     filter,
     refreshTick,
     allowedRegions,
-    scopedFamilies,
     scopedHazards,
   } = useConsole();
 
   const [liveFamily, setLiveFamily] = useState<ScopedFamilyView | null>(null);
-  const [liveLoading, setLiveLoading] = useState<boolean>(
-    dataSource === "live"
-  );
+  const [liveLoading, setLiveLoading] = useState<boolean>(true);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveNotFound, setLiveNotFound] = useState<boolean>(false);
   const [liveIsStale, setLiveIsStale] = useState<boolean>(false);
@@ -61,8 +57,8 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
   const filterKecamatanId = filter.kecamatanId;
   const filterUseRadius = filter.useRadiusFilter;
   const filterRadiusKm = filterUseRadius ? filter.radiusKm : 8;
-  const filterRadiusLat = filterUseRadius ? filter.radiusCenterLat : -8.133;
-  const filterRadiusLng = filterUseRadius ? filter.radiusCenterLng : 112.978;
+  const filterRadiusLat = filterUseRadius ? filter.radiusCenterLat : null;
+  const filterRadiusLng = filterUseRadius ? filter.radiusCenterLng : null;
 
   const activeDetailFilter = useMemo(
     () => ({
@@ -85,7 +81,6 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
   }, [familyId]);
 
   useEffect(() => {
-    if (dataSource !== "live") return;
     const controller = new AbortController();
     const { signal } = controller;
 
@@ -128,18 +123,15 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
 
     void loadDetail();
     return () => controller.abort();
-  }, [dataSource, familyId, activeDetailFilter, refreshTick, reloadSeq]);
+  }, [familyId, activeDetailFilter, refreshTick, reloadSeq]);
 
   const familyView = useMemo(() => {
-    if (dataSource !== "live") {
-      return scopedFamilies.find((item) => item.circle.id === familyId);
-    }
     if (!liveFamily || liveFamily.circle.id !== familyId) return undefined;
     return {
       ...liveFamily,
       visibleMembers: enrichMemberRegions(liveFamily.visibleMembers, allowedRegions),
     };
-  }, [dataSource, liveFamily, scopedFamilies, familyId, allowedRegions]);
+  }, [liveFamily, familyId, allowedRegions]);
 
   const distanceByMemberId = useMemo(() => {
     if (!familyView) return new Map<string, MemberHazardDistance>();
@@ -150,7 +142,7 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
     return new Map(rows.map((row) => [row.memberId, row]));
   }, [familyView, scopedHazards]);
 
-  if (dataSource === "live" && liveLoading && !familyView) {
+  if (liveLoading && !familyView) {
     return (
       <div className="relative space-y-4">
         <LoadingPanel label="Memuat detail anggota Family Circle..." />
@@ -158,7 +150,7 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
     );
   }
 
-  if (dataSource === "live" && liveError && !liveNotFound && !familyView) {
+  if (liveError && !liveNotFound && !familyView) {
     return (
       <div className="relative space-y-4">
         <ErrorPanel
@@ -255,7 +247,7 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
         </Link>
       </section>
 
-      {dataSource === "live" && liveIsStale && liveError ? (
+      {liveIsStale && liveError ? (
         <div
           role="status"
           className="cuak-liquid-glass cuak-glass-tone-warn flex flex-col gap-2 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between"
@@ -278,9 +270,7 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
       {circle.hasOutOfScopeMembers ? (
         <div className="cuak-liquid-glass cuak-glass-tone-warn p-4 text-xs text-status-warn">
           <p className="font-bold">
-            {dataSource === "live"
-              ? "Sebagian anggota berada di luar wilayah izin operator"
-              : `${circle.outOfScopeCount} anggota berada di luar wilayah izin operator`}
+            Sebagian anggota berada di luar wilayah izin operator
           </p>
           <p className="mt-1 text-ink">
             Detail anggota di luar wilayah akses disembunyikan untuk privasi. Keluarga ini tidak dapat dinyatakan aman penuh tanpa cakupan lengkap.

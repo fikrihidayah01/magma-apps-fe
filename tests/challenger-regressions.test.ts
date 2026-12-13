@@ -4,6 +4,7 @@ import { handlePostAiAnalyze } from "@/lib/ai/aiRouteHandlers";
 import {
   assertNoPiiInString,
   PiiLeakDetectedError,
+  type DataContextAdapter,
 } from "@/lib/ai/knowledgeAdapter";
 import {
   ALLOWLISTED_SMOKE_TEST_NUMBER,
@@ -11,7 +12,17 @@ import {
   SMOKE_TEST_EXACT_MESSAGE,
   type HttpSmsHttpClient,
 } from "@/lib/api/external/httpsms";
-import { OPERATOR_PROFILES } from "@/lib/data/simulationDataset";
+import type { OperatorSession } from "@/types/cuak";
+
+const TEST_LUMAJANG_OPERATOR: OperatorSession = {
+  id: "op-test-lmj-01",
+  name: "Operator PVMBG Lumajang",
+  email: "operator.lumajang@cuak.id",
+  agencyLabel: "PVMBG / Pos Pengamatan",
+  role: "operator",
+  allowedKabupatenIds: ["kab-lumajang", "kab-malang", "kec-pronojiwo"],
+  isSimulated: false,
+};
 
 let savedEnv: {
   AI_ENABLED?: string;
@@ -60,8 +71,38 @@ describe("Gate 2 Challenger Regression Tests", () => {
       }),
     });
 
+    const mockAdapter: DataContextAdapter = {
+      mode: "live",
+      getRegionSnapshot: async () => ({
+        dataSourceMode: "live_backend",
+        regionLabel: "Kab. Lumajang, Kec. Pronojiwo",
+        radiusFilterSummary: { active: true, radiusKm: 8.125 },
+        magmaAvailable: true,
+        magmaHazards: [],
+        aggregateStats: {
+          totalUniqueUsers: 3,
+          totalFamiliesInScope: 1,
+          sosUsers: 1,
+          sosWithStaleGpsCount: 0,
+          unconfirmedUsers: 1,
+          safeUsers: 1,
+          currentGpsUsers: 3,
+          staleGpsUsers: 0,
+          unavailableGpsUsers: 0,
+          exposedUsers: 0,
+          outsideZoneUsers: 3,
+          unknownRiskUsers: 0,
+          latestCheckInAt: null,
+        },
+        kecamatanBreakdown: [],
+        poskoList: [],
+        telemetryUnavailable: false,
+      }),
+    };
+
     const res = await handlePostAiAnalyze(req, {
-      getSession: async () => OPERATOR_PROFILES.operator_lumajang,
+      getSession: async () => TEST_LUMAJANG_OPERATOR,
+      dataAdapter: mockAdapter,
       generateContentFn: async () => ({
         text: JSON.stringify({
           situationSummary: "Ringkasan situasi aman.",
@@ -70,8 +111,8 @@ describe("Gate 2 Challenger Regression Tests", () => {
           evacuationCandidates: [],
           recommendedCategory: "hazard_info",
           recommendedCategoryReason: "Terdapat aktivitas gunung.",
-          informationSources: ["MAGMA Indonesia (Simulasi MVP)"],
-          dataLimitations: ["Data simulasi."],
+          informationSources: ["MAGMA Indonesia"],
+          dataLimitations: ["Belum ada data posko terverifikasi."],
         }),
       }),
     });

@@ -66,6 +66,10 @@ export function matchesRegionFilter(
 
   if (filter.useRadiusFilter) {
     if (
+      filter.radiusCenterLat === null ||
+      filter.radiusCenterLng === null ||
+      !Number.isFinite(filter.radiusCenterLat) ||
+      !Number.isFinite(filter.radiusCenterLng) ||
       member.location.latitude === null ||
       member.location.longitude === null
     ) {

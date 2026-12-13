@@ -1,7 +1,11 @@
 import L from "leaflet";
+import { getBasemapConfig, type BasemapId } from "@/features/monitoring/mapBasemaps";
 import { isValidCoordinatePair } from "@/lib/geo/distanceCalc";
 import type { MemberCluster } from "@/lib/geo/memberCluster";
 import {
+  CARTO_MIN_ZOOM,
+  DEFAULT_MAP_CENTER,
+  DEFAULT_MAP_ZOOM,
   VSI_WMS_ENDPOINT,
   buildVsiWmsTileOptions,
   getVsiWmsLayerSpec,
@@ -11,6 +15,44 @@ import type { WmsLayerLoadState } from "@/types/cuak";
 import { collectScopeFitPoints, getRegionCenterPoint } from "./regionCenterHelpers";
 
 export { collectScopeFitPoints, getRegionCenterPoint };
+
+export function fitPointsToMap(
+  map: L.Map,
+  points: readonly [number, number][],
+  options: { compact: boolean; hasKecamatanFilter: boolean }
+): void {
+  if (points.length >= 2) {
+    map.fitBounds(L.latLngBounds(points as [number, number][]), {
+      padding: options.compact ? [24, 24] : [40, 40],
+      maxZoom: 13,
+    });
+  } else if (points.length === 1) {
+    map.setView(points[0], options.hasKecamatanFilter ? 12 : 11);
+  } else {
+    map.setView([DEFAULT_MAP_CENTER[0], DEFAULT_MAP_CENTER[1]], DEFAULT_MAP_ZOOM);
+  }
+}
+
+export function createBasemapTileLayer(
+  map: L.Map,
+  basemapId: BasemapId,
+  handlers: { onLoad: () => void; onError: () => void }
+): L.TileLayer {
+  const config = getBasemapConfig(basemapId);
+  const layer = L.tileLayer(config.url, {
+    minZoom: CARTO_MIN_ZOOM,
+    maxZoom: config.maxZoom,
+    attribution: config.attribution,
+    ...(config.subdomains ? { subdomains: config.subdomains } : {}),
+  });
+  layer.on("tileload", handlers.onLoad);
+  layer.on("tileerror", handlers.onError);
+  layer.addTo(map);
+  if (map.getZoom() > config.maxZoom) {
+    map.setZoom(config.maxZoom);
+  }
+  return layer;
+}
 
 export function zoomMapToCluster(map: L.Map, cluster: MemberCluster): void {
   const coords = cluster.members

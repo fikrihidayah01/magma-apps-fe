@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import {
+  ArrowUpRightIcon,
   RefreshSpinIcon,
   ShieldCheckIcon,
   SosBeaconIcon,
@@ -14,12 +16,9 @@ import {
   BROADCAST_CATEGORY_LABELS,
   GATEWAY_MODE_META,
 } from "@/features/broadcast/broadcastEditorUtils";
-import { LatestBatchSummaryCard } from "@/features/broadcast/components/LatestBatchSummaryCard";
 import type { BackendBroadcastBatch } from "@/lib/api/broadcastBackendSchemas";
 import { formatTimeWib } from "@/lib/geo/hazardMath";
 import type { BroadcastBatchRecord } from "@/types/cuak";
-
-export { LatestBatchSummaryCard };
 
 const GLASS_TABLE_WRAPPER =
   "cuak-liquid-glass-sub mt-4 overflow-hidden rounded-xl border border-white/85 shadow-[0_6px_18px_-6px_rgba(17,26,74,0.10),inset_0_1px_0_rgba(255,255,255,0.92)]";
@@ -37,7 +36,6 @@ interface BroadcastBatchCardProps {
   backendStatus?: BackendBroadcastBatch["status"];
   onToggleExpand: () => void;
   onPollStatus: (batchId: string) => void;
-  onOpenResendModal: (batch: BroadcastBatchRecord) => void;
 }
 
 export function BroadcastBatchCard({
@@ -49,13 +47,15 @@ export function BroadcastBatchCard({
   backendStatus,
   onToggleExpand,
   onPollStatus,
-  onOpenResendModal,
 }: BroadcastBatchCardProps) {
   const isLiveBackend = isBackendBatch ?? isUuidString(batch.id);
   const gatewayMeta = isLiveBackend
     ? {
-        label: "Backend Live (Simulasi)",
-        badgeClass: "border-primary-strong/25 bg-primary-soft text-primary-strong",
+        label: batch.isSimulated
+          ? "Backend (Simulasi)"
+          : "Backend Live (httpSMS)",
+        badgeClass:
+          "border-primary-strong/25 bg-primary-soft text-primary-strong",
       }
     : GATEWAY_MODE_META[batch.gatewayMode];
   const canPoll = batch.gatewayMode === "httpsms_live" || isLiveBackend;
@@ -120,14 +120,14 @@ export function BroadcastBatchCard({
             </button>
           ) : null}
 
-          {!isLiveBackend && batch.summary.failed > 0 ? (
-            <button
-              type="button"
-              onClick={() => onOpenResendModal(batch)}
-              className="cuak-liquid-btn-sos min-h-11 px-3.5 text-xs font-semibold text-status-sos"
+          {isLiveBackend && batch.summary.failed > 0 ? (
+            <Link
+              href="/broadcast"
+              className="cuak-liquid-btn-sos inline-flex min-h-11 items-center gap-1.5 px-3.5 text-xs font-semibold text-status-sos"
             >
-              Kirim Ulang yang Gagal ({batch.summary.failed})
-            </button>
+              <span>Buat Broadcast Ulang</span>
+              <ArrowUpRightIcon className="h-3.5 w-3.5 shrink-0" />
+            </Link>
           ) : null}
 
           <button
@@ -149,6 +149,18 @@ export function BroadcastBatchCard({
           <span>
             Pembaruan status gateway gagal (status terakhir dipertahankan):{" "}
             {pollError}
+          </span>
+        </div>
+      ) : null}
+
+      {isLiveBackend && batch.summary.failed > 0 ? (
+        <div
+          role="status"
+          className="cuak-liquid-glass-sub cuak-glass-tone-warn mt-3 flex items-start gap-2 p-3 text-xs text-ink"
+        >
+          <SosBeaconIcon className="mt-0.5 h-4 w-4 shrink-0 text-status-warn" />
+          <span>
+            {batch.summary.failed} penerima gagal terkirim pada batch ini. Pengiriman ulang per penerima belum didukung kontrak backend saat ini (hanya nomor tersamarkan yang dikembalikan tanpa ID penerima atau endpoint resend). Gunakan &quot;Buat Broadcast Ulang&quot; untuk menghitung preview target baru.
           </span>
         </div>
       ) : null}

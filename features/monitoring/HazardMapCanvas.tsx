@@ -4,17 +4,19 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapBasemapSwitcher } from "@/features/monitoring/MapBasemapSwitcher";
-import { getBasemapConfig, type BasemapId } from "@/features/monitoring/mapBasemaps";
+import type { BasemapId } from "@/features/monitoring/mapBasemaps";
 import { findNearestEarthquake, findNearestVolcano } from "@/lib/geo/nearestHazard";
-import { CARTO_MIN_ZOOM, DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM } from "@/lib/geo/wmsConfig";
+import { DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM } from "@/lib/geo/wmsConfig";
 import type { HazardMapCanvasProps } from "@/types/cuak";
 import { HazardMapHeader } from "./HazardMapHeader";
 import { HazardMapLegend } from "./HazardMapLegend";
 import { syncDistanceGroup, syncHazardGroup, syncMemberGroup, syncSelectionGroup } from "./leafletDomHelpers";
 import { syncCheckedLocationGroup, syncEarthquakeGroup, syncRealVolcanoGroup } from "./magmaDomHelpers";
-import { clearWmsRegistry, collectScopeFitPoints, syncWmsRegistryLayers, zoomMapToCluster, type WmsTrackerEntry } from "./wmsLayerHelpers";
+import { filterNonDuplicateScopedHazards, syncRegionBoundaryGroup } from "./regionBoundaryHelpers";
+import { clearWmsRegistry, collectScopeFitPoints, createBasemapTileLayer, fitPointsToMap, syncWmsRegistryLayers, zoomMapToCluster, type WmsTrackerEntry } from "./wmsLayerHelpers";
 
 interface VectorGroups {
+  regionBoundary: L.LayerGroup;
   realVolcano: L.LayerGroup;
   realEarthquake: L.LayerGroup;
   checkedLocation: L.LayerGroup;
@@ -105,7 +107,18 @@ export function HazardMapCanvas({
     [checkedLocation, earthquakes]
   );
 
-  const showLocalFallbackHazards = showHazardLayer && volcanoes.length === 0;
+  const visibleScopedHazards = useMemo(
+    () => filterNonDuplicateScopedHazards(hazards, volcanoes, earthquakes),
+    [hazards, volcanoes, earthquakes]
+  );
+  const hasVisibleScopedHazards = showHazardLayer && visibleScopedHazards.length > 0;
+  const hasRegionBoundaries = useMemo(
+    () =>
+      allowedRegions.some(
+        (r) => Boolean(r.boundary) || r.kecamatan.some((k) => Boolean(k.boundary))
+      ),
+    [allowedRegions]
+  );
 
   const handleBasemapChange = useCallback(
     (nextId: BasemapId) => {
@@ -125,30 +138,18 @@ export function HazardMapCanvas({
   const fitMapToCurrentScope = useCallback(() => {
     const map = mapRef.current;
     if (!map) return;
-
     const points = collectScopeFitPoints({
       members,
-      hazards,
+      hazards: visibleScopedHazards,
       filter,
-      showLocalFallbackHazards,
+      showScopedHazards: showHazardLayer,
       allowedRegions,
     });
-
-    if (points.length >= 2) {
-      map.fitBounds(L.latLngBounds(points), { padding: compact ? [24, 24] : [40, 40], maxZoom: 13 });
-    } else if (points.length === 1) {
-      map.setView(points[0], filter.kecamatanId !== "all" ? 12 : 11);
-    } else {
-      map.setView([DEFAULT_MAP_CENTER[0], DEFAULT_MAP_CENTER[1]], DEFAULT_MAP_ZOOM);
-    }
-  }, [
-    members,
-    hazards,
-    allowedRegions,
-    showLocalFallbackHazards,
-    filter,
-    compact,
-  ]);
+    fitPointsToMap(map, points, {
+      compact,
+      hasKecamatanFilter: filter.kecamatanId !== "all",
+    });
+  }, [members, visibleScopedHazards, allowedRegions, showHazardLayer, filter, compact]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -174,6 +175,7 @@ export function HazardMapCanvas({
     mapRef.current = map;
 
     groupsRef.current = {
+      regionBoundary: L.layerGroup().addTo(map),
       realVolcano: L.layerGroup().addTo(map),
       realEarthquake: L.layerGroup().addTo(map),
       checkedLocation: L.layerGroup().addTo(map),
@@ -222,39 +224,28 @@ export function HazardMapCanvas({
     basemapLoadedRef.current = false;
     basemapErrorsRef.current = 0;
 
-    const config = getBasemapConfig(activeBasemapId);
     if (basemapLayerRef.current) {
       map.removeLayer(basemapLayerRef.current);
       basemapLayerRef.current.off("tileload").off("tileerror");
       basemapLayerRef.current = null;
     }
 
-    const basemap = L.tileLayer(config.url, {
-      minZoom: CARTO_MIN_ZOOM,
-      maxZoom: config.maxZoom,
-      attribution: config.attribution,
-      ...(config.subdomains ? { subdomains: config.subdomains } : {}),
+    const basemap = createBasemapTileLayer(map, activeBasemapId, {
+      onLoad: () => {
+        basemapLoadedRef.current = true;
+        basemapErrorsRef.current = 0;
+        setBasemapOffline(false);
+        callbacksRef.current.onBasemapError?.(false);
+      },
+      onError: () => {
+        basemapErrorsRef.current += 1;
+        if (!basemapLoadedRef.current || basemapErrorsRef.current >= 3) {
+          setBasemapOffline(true);
+          callbacksRef.current.onBasemapError?.(true);
+        }
+      },
     });
-
-    basemap.on("tileload", () => {
-      basemapLoadedRef.current = true;
-      basemapErrorsRef.current = 0;
-      setBasemapOffline(false);
-      callbacksRef.current.onBasemapError?.(false);
-    });
-    basemap.on("tileerror", () => {
-      basemapErrorsRef.current += 1;
-      if (!basemapLoadedRef.current || basemapErrorsRef.current >= 3) {
-        setBasemapOffline(true);
-        callbacksRef.current.onBasemapError?.(true);
-      }
-    });
-    basemap.addTo(map);
     basemapLayerRef.current = basemap;
-
-    if (map.getZoom() > config.maxZoom) {
-      map.setZoom(config.maxZoom);
-    }
 
     return () => {
       if (mapRef.current && basemapLayerRef.current === basemap) {
@@ -265,7 +256,12 @@ export function HazardMapCanvas({
     };
   }, [activeBasemapId]);
 
-  const regionScopeKey = allowedRegions.map((region) => region.id).join(",");
+  const regionScopeKey = allowedRegions
+    .map(
+      (region) =>
+        `${region.id}:${region.boundary ? 1 : 0}:${region.kecamatan.filter((k) => Boolean(k.boundary)).length}`
+    )
+    .join(",");
   const scopeKey = `${filter.kabupatenId}|${filter.kecamatanId}|${filter.useRadiusFilter}|${regionScopeKey}`;
   useEffect(() => {
     if (lastFittedScopeRef.current !== scopeKey) {
@@ -273,6 +269,13 @@ export function HazardMapCanvas({
       fitMapToCurrentScope();
     }
   }, [scopeKey, fitMapToCurrentScope]);
+
+  useEffect(() => {
+    const group = groupsRef.current?.regionBoundary;
+    if (group) {
+      syncRegionBoundaryGroup(L, group, allowedRegions, filter);
+    }
+  }, [allowedRegions, filter]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -308,11 +311,11 @@ export function HazardMapCanvas({
   useEffect(() => {
     const group = groupsRef.current?.hazard;
     if (group) {
-      syncHazardGroup(group, hazards, selectedHazardId, showLocalFallbackHazards, (id) =>
+      syncHazardGroup(group, visibleScopedHazards, selectedHazardId, showHazardLayer, (id) =>
         callbacksRef.current.onSelectHazard(id)
       );
     }
-  }, [hazards, showLocalFallbackHazards, selectedHazardId]);
+  }, [visibleScopedHazards, showHazardLayer, selectedHazardId]);
 
   useEffect(() => {
     const group = groupsRef.current?.member;
@@ -370,7 +373,13 @@ export function HazardMapCanvas({
         ) : null}
       </div>
 
-      {!fullBleed ? <HazardMapLegend compact={compact} showLocalFallbackLegend={showLocalFallbackHazards} /> : null}
+      {!fullBleed ? (
+        <HazardMapLegend
+          compact={compact}
+          showScopedHazardLegend={hasVisibleScopedHazards}
+          hasRegionBoundaries={hasRegionBoundaries}
+        />
+      ) : null}
     </div>
   );
 }

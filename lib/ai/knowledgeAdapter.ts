@@ -9,7 +9,6 @@ import {
   type RegionContextInput,
   type TemplateReadinessResult,
 } from "@/lib/ai/knowledgeContracts";
-import { SimulationDataAdapter } from "@/lib/ai/simulationDataAdapter";
 import { isBackendConfigured } from "@/lib/api/server";
 import {
   piiSafeDynamicKnowledgeSchema,
@@ -23,7 +22,6 @@ export {
   checkTemplateDataReadiness,
   PiiLeakDetectedError,
   piiSafeDynamicKnowledgeSchema,
-  SimulationDataAdapter,
   STATIC_CUAK_KNOWLEDGE,
   type DataContextAdapter,
   type PiiSafeDynamicKnowledge,
@@ -33,7 +31,15 @@ export {
 
 export function getDataContextAdapter(): DataContextAdapter {
   const mode = process.env.AI_DATA_MODE?.trim().toLowerCase();
-  return mode === "live" && isBackendConfigured()
-    ? new BackendDataAdapter()
-    : new SimulationDataAdapter();
+  if (mode !== "live") {
+    throw new BackendUnavailableError(
+      "Mode data AI belum aktif pada mode live (AI_DATA_MODE harus bernilai 'live'). Alur broadcast manual tetap tersedia."
+    );
+  }
+  if (!isBackendConfigured()) {
+    throw new BackendUnavailableError(
+      "BACKEND_API_URL belum dikonfigurasi untuk layanan AI live."
+    );
+  }
+  return new BackendDataAdapter();
 }

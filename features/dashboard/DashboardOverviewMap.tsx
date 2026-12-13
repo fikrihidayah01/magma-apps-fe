@@ -79,9 +79,14 @@ export function DashboardOverviewMap({
       calculateMemberHazardDistances(members, hazards, {
         selectedHazardId: selectedHazard?.id ?? null,
         magmaUnavailable: false,
-        selectionCenter: filter.useRadiusFilter
-          ? { lat: filter.radiusCenterLat, lng: filter.radiusCenterLng }
-          : null,
+        selectionCenter:
+          filter.useRadiusFilter &&
+          isValidCoordinatePair(filter.radiusCenterLat, filter.radiusCenterLng)
+            ? {
+                lat: filter.radiusCenterLat as number,
+                lng: filter.radiusCenterLng as number,
+              }
+            : null,
       }),
     [
       members,
@@ -169,7 +174,7 @@ export function DashboardOverviewMap({
           href="/monitoring"
           aria-label="Buka Monitoring Peta Penuh"
           title="Buka Monitoring Peta Penuh"
-          className="cuak-liquid-btn inline-flex h-9 w-9 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy"
+          className="cuak-liquid-btn inline-flex h-11 w-11 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy"
         >
           <ExpandDiagonalIcon className="h-[18px] w-[18px]" />
         </Link>

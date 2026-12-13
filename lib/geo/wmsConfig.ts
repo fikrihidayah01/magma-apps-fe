@@ -17,11 +17,14 @@ export const CARTO_POSITRON_ATTRIBUTION =
 
 export const CARTO_MIN_ZOOM = 4;
 export const CARTO_MAX_ZOOM = 19;
-export const DEFAULT_MAP_CENTER: readonly [number, number] = [-8.133, 112.978];
-export const DEFAULT_MAP_ZOOM = 11;
+export const DEFAULT_MAP_CENTER: readonly [number, number] = [-2.5, 118.0];
+export const DEFAULT_MAP_ZOOM = 5;
 
 const WORKSPACE_QUALIFIED_LAYER_REGEX = /^[a-z0-9_]+:[a-z0-9_]+$/i;
 
+// Verified public VSI WMS layers only. Landslide (gerakan tanah) WMS layer names are
+// not publicly verified on ALLOWED_VSI_WORKSPACES, so landslide coverage is served
+// via backend /operator/hazard-layers (ground-movements) and my-location exposure.
 export const VSI_WMS_CATALOG: readonly VsiWmsLayerSpec[] = [
   {
     id: "pmbgi:krb_tsunami_indonesia",

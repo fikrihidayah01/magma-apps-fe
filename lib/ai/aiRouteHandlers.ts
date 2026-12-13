@@ -182,21 +182,22 @@ export async function handlePostAiAnalyze(
   }
 
   const input = parsed.data;
-  const adapter = deps?.dataAdapter ?? getDataContextAdapter();
-  const scopeCheck = await isRegionInOperatorScope(
-    input,
-    session,
-    adapter.mode === "live",
-    operatorToken
-  );
-  if (!scopeCheck.allowed) {
-    return errorJson(
-      403,
-      "Wilayah yang dipilih berada di luar cakupan izin operator."
-    );
-  }
 
   try {
+    const adapter = deps?.dataAdapter ?? getDataContextAdapter();
+    const scopeCheck = await isRegionInOperatorScope(
+      input,
+      session,
+      adapter.mode === "live",
+      operatorToken
+    );
+    if (!scopeCheck.allowed) {
+      return errorJson(
+        403,
+        "Wilayah yang dipilih berada di luar cakupan izin operator."
+      );
+    }
+
     const knowledge = await adapter.getRegionSnapshot({
       allowedKabupatenIds: session.allowedKabupatenIds,
       kabupatenId: input.kabupatenId,
@@ -265,21 +266,22 @@ export async function handlePostAiTemplate(
   }
 
   const input = parsed.data;
-  const adapter = deps?.dataAdapter ?? getDataContextAdapter();
-  const scopeCheck = await isRegionInOperatorScope(
-    input,
-    session,
-    adapter.mode === "live",
-    operatorToken
-  );
-  if (!scopeCheck.allowed) {
-    return errorJson(
-      403,
-      "Wilayah yang dipilih berada di luar cakupan izin operator."
-    );
-  }
 
   try {
+    const adapter = deps?.dataAdapter ?? getDataContextAdapter();
+    const scopeCheck = await isRegionInOperatorScope(
+      input,
+      session,
+      adapter.mode === "live",
+      operatorToken
+    );
+    if (!scopeCheck.allowed) {
+      return errorJson(
+        403,
+        "Wilayah yang dipilih berada di luar cakupan izin operator."
+      );
+    }
+
     const knowledge = await adapter.getRegionSnapshot({
       allowedKabupatenIds: session.allowedKabupatenIds,
       kabupatenId: input.kabupatenId,

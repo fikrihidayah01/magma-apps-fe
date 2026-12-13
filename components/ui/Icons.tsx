@@ -320,3 +320,27 @@ export function ArrowLeftIcon({ className = "h-4 w-4" }: IconProps) {
     </svg>
   );
 }
+
+export function AnalysisChartIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M3.5 16.5h13" strokeLinecap="round" />
+      <path
+        d="M5.5 16.5v-4M10 16.5v-7.5M14.5 16.5v-11"
+        strokeLinecap="round"
+      />
+      <path
+        d="m4.5 8.5 4-3 3.5 2 3.5-4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

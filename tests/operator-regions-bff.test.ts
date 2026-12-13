@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { GET as regionsGet } from "@/app/api/operator/regions/route";
 import { BACKEND_SESSION_COOKIE_NAME } from "@/lib/api/server";
-import { SESSION_COOKIE_NAME } from "@/lib/auth/constants";
 import {
   EXPECTED_NO_STORE,
   VALID_TOKEN,
@@ -99,37 +98,25 @@ describe("Operator Regions BFF (/api/operator/regions)", () => {
     );
   });
 
-  it("preserves simulation region scoping fallback when BACKEND_API_URL is unset", async () => {
+  it("fails closed with 503 and NO_STORE_HEADERS when BACKEND_API_URL is unset", async () => {
     await withEnvAndAxiosAdapter(
       { BACKEND_API_URL: undefined, NODE_ENV: "test" },
       null,
-      async () => {
-        const unauthSim = await regionsGet(
+      async (recorded) => {
+        const unauthRes = await regionsGet(
           new Request("http://localhost:3000/api/operator/regions")
         );
-        assert.equal(unauthSim.status, 401);
+        assert.equal(unauthRes.status, 503);
+        assert.equal(unauthRes.headers.get("cache-control"), EXPECTED_NO_STORE);
 
-        const simRes = await regionsGet(
+        const authRes = await regionsGet(
           new Request("http://localhost:3000/api/operator/regions", {
-            headers: { Cookie: `${SESSION_COOKIE_NAME}=operator_sleman` },
+            headers: { Cookie: `${BACKEND_SESSION_COOKIE_NAME}=${VALID_TOKEN}` },
           })
         );
-        assert.equal(simRes.status, 200);
-        assert.equal(simRes.headers.get("cache-control"), EXPECTED_NO_STORE);
-        const simBody = (await simRes.json()) as {
-          regions: Array<{ id: string }>;
-          sourceMode: string;
-        };
-        assert.equal(simBody.sourceMode, "simulation");
-        assert.ok(simBody.regions.some((r) => r.id === "kab-sleman"));
-        assert.equal(simBody.regions.some((r) => r.id === "kab-lumajang"), false);
-
-        const simOutOfScope = await regionsGet(
-          new Request("http://localhost:3000/api/operator/regions?region_id=kab-lumajang", {
-            headers: { Cookie: `${SESSION_COOKIE_NAME}=operator_sleman` },
-          })
-        );
-        assert.equal(simOutOfScope.status, 403);
+        assert.equal(authRes.status, 503);
+        assert.equal(authRes.headers.get("cache-control"), EXPECTED_NO_STORE);
+        assert.equal(recorded.length, 0);
       }
     );
   });

@@ -85,7 +85,7 @@ describe("M4 Caveat & Cross-Repo Contract Regressions", () => {
     );
   });
 
-  it("regionCenterHelpers resolves live allowedRegions GeoJSON MultiPolygon centroids while preserving 2-arg fallback", () => {
+  it("regionCenterHelpers resolves live allowedRegions GeoJSON MultiPolygon centroids and returns null without allowedRegions", () => {
     const garutBoundary = {
       type: "MultiPolygon",
       coordinates: [[[[107.88, -7.24], [107.92, -7.24], [107.92, -7.2], [107.88, -7.2], [107.88, -7.24]]]],
@@ -138,13 +138,36 @@ describe("M4 Caveat & Cross-Repo Contract Regressions", () => {
         members: [],
         hazards: [],
         filter,
-        showLocalFallbackHazards: false,
+        showScopedHazards: false,
         allowedRegions: mappedRegions,
       }),
-      [[-7.22, 107.9]]
+      [
+        [-7.24, 107.88],
+        [-7.2, 107.92],
+      ]
     );
 
-    assert.deepEqual(getRegionCenterPoint("kab-lumajang", "kec-pronojiwo"), [-8.203, 112.938]);
+    assert.equal(getRegionCenterPoint("kab-lumajang", "kec-pronojiwo"), null);
+    assert.deepEqual(
+      getRegionCenterPoint("kab-lumajang", "kec-pronojiwo", [
+        {
+          id: "kab-lumajang",
+          name: "Kab. Lumajang",
+          province: "Jawa Timur",
+          centerLat: -8.133,
+          centerLng: 112.978,
+          kecamatan: [
+            {
+              id: "kec-pronojiwo",
+              name: "Kec. Pronojiwo",
+              centerLat: -8.203,
+              centerLng: 112.938,
+            },
+          ],
+        },
+      ]),
+      [-8.203, 112.938]
+    );
     assert.equal(getRegionCenterPoint("all", "all"), null);
     assert.equal(
       getRegionCenterPoint("kab-lumajang", "all", [

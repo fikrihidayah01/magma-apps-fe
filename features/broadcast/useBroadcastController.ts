@@ -1,125 +1,131 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { consumeAnalysisDraftHandoff } from "@/features/analysis/analysisHandoffUtils";
 import {
-  buildBackendMonitoringFilter, buildPreviewRequestKey, isPreviewExpiredTimestamp,
-  isTerminalBackendBatchStatus, isUuidString, stripSimulationPrefix,
+  buildBackendMonitoringFilter,
+  buildPreviewRequestKey,
+  isPreviewExpiredTimestamp,
+  isTerminalBackendBatchStatus,
+  isUuidString,
+  stripSimulationPrefix,
 } from "@/features/broadcast/broadcastBackendUtils";
 import {
-  analyzeBroadcastTargets, applyAiTemplateToDraft, applyManualTemplateToDraft,
-  buildAiScopePayload, computeSmsSegments, createClientRequestId,
-  evaluateClientTemplateReadiness, type EditorDraftState,
+  applyManualTemplateToDraft,
+  computeSmsSegments,
+  createClientRequestId,
+  resolveCategoryDraftChange,
+  type BroadcastEditorModeTab,
+  type EditorDraftState,
 } from "@/features/broadcast/broadcastEditorUtils";
 import {
-  analyzeEvacuation, confirmBackendBroadcast, createBroadcastPreview,
-  generateTemplate, listBroadcastBatchesWithMeta, pollBatchStatus,
-  sendBroadcast, toBroadcastServiceError, type AiAnalyzeKnowledgeSummary,
+  saveStoredBatchRef,
+  toStoredBatchRef,
+} from "@/features/broadcast/broadcastHistoryUtils";
+import { OPERATIONAL_BROADCAST_TEMPLATES } from "@/features/broadcast/broadcastTemplates";
+import {
+  confirmBackendBroadcast,
+  createBroadcastPreview,
+  listBroadcastBatchesWithMeta,
+  pollBatchStatus,
+  toBroadcastServiceError,
 } from "@/features/broadcast/services/broadcastAiService";
+import { useBroadcastAiState } from "@/features/broadcast/useBroadcastAiState";
 import { useConsole } from "@/features/console/ConsoleContext";
-import type { BackendBroadcastBatch, BackendBroadcastPreview } from "@/lib/api/broadcastBackendSchemas";
-import { OPERATIONAL_BROADCAST_TEMPLATES } from "@/lib/data/operatorDataset";
 import type {
-  AiBroadcastTemplateResult, AiEvacuationAnalysisResult,
-  BroadcastBatchRecord, BroadcastCategory,
-} from "@/types/cuak";
+  BackendBroadcastBatch,
+  BackendBroadcastPreview,
+} from "@/lib/api/broadcastBackendSchemas";
+import type { BroadcastBatchRecord, BroadcastCategory } from "@/types/cuak";
 
 const MAX_AUTO_POLL_ATTEMPTS = 12;
 const AUTO_POLL_INTERVAL_MS = 2500;
 
 export function useBroadcastController() {
   const {
-    operator, dataSource, allowedRegions, dashboardSummary, scopedHazards,
+    operator, allowedRegions, dashboardSummary, scopedHazards,
     uniqueFilteredMembers, filter, activeRegionLabel,
     broadcastBatches, addBroadcastBatch, updateBroadcastBatch,
   } = useConsole();
 
-  const [backendMode, setBackendMode] = useState(dataSource === "live");
+  const [modeTab, setModeTab] = useState<BroadcastEditorModeTab>("manual");
   const [includeStaleGps, setIncludeStaleGps] = useState(false);
-  const [draft, setDraft] = useState<EditorDraftState>(() => ({
-    category: "hazard_info",
-    internalTitle: OPERATIONAL_BROADCAST_TEMPLATES.hazard_info.defaultTitle,
-    messageBody: OPERATIONAL_BROADCAST_TEMPLATES.hazard_info.body,
-    isAiDraft: false,
-    aiDraftConfirmed: false,
-  }));
-
-  const targetAnalysis = useMemo(
-    () => analyzeBroadcastTargets(uniqueFilteredMembers, includeStaleGps),
-    [uniqueFilteredMembers, includeStaleGps]
-  );
-  const sortedTargetUserIds = useMemo(
-    () => targetAnalysis.validUniqueTargets.map((m) => m.userId).sort().join(","),
-    [targetAnalysis.validUniqueTargets]
+  const [draft, setDraft] = useState<EditorDraftState>(() =>
+    applyManualTemplateToDraft("hazard_info", OPERATIONAL_BROADCAST_TEMPLATES)
   );
 
-  const scopeFingerprint = `${activeRegionLabel}|${filter.useRadiusFilter}|${filter.radiusKm}|${filter.radiusCenterLat}|${filter.radiusCenterLng}|${includeStaleGps}|${sortedTargetUserIds}`;
-  const aiScopeKey = `${filter.kabupatenId}|${filter.kecamatanId}|${filter.useRadiusFilter}|${filter.radiusKm}|${filter.radiusCenterLat}|${filter.radiusCenterLng}`;
-  const [confirmedFingerprint, setConfirmedFingerprint] = useState(scopeFingerprint);
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [pendingRequest, setPendingRequest] = useState<{ key: string; id: string } | null>(null);
-  const [latestBatchId, setLatestBatchId] = useState<string | null>(broadcastBatches[0]?.id ?? null);
+  const [latestBatchId, setLatestBatchId] = useState<string | null>(
+    broadcastBatches[0]?.id ?? null
+  );
 
-  const [bePreviewState, setBePreviewState] = useState<{ key: string; preview: BackendBroadcastPreview } | null>(null);
+  const [bePreviewState, setBePreviewState] = useState<{
+    key: string;
+    preview: BackendBroadcastPreview;
+  } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [backendStatusById, setBackendStatusById] = useState<Record<string, BackendBroadcastBatch["status"]>>({});
+  const [backendStatusById, setBackendStatusById] = useState<
+    Record<string, BackendBroadcastBatch["status"]>
+  >({});
   const [pollingLatest, setPollingLatest] = useState(false);
+  const [pollError, setPollError] = useState<string | null>(null);
   const idempotencyKeysRef = useRef<Map<string, string>>(new Map());
   const pollTimerRef = useRef<number | null>(null);
 
-  const [analyzingAi, setAnalyzingAi] = useState(false);
-  const [analysisUi, setAnalysisUi] = useState<{
-    scopeKey: string;
-    result: AiEvacuationAnalysisResult | null;
-    knowledgeSummary: AiAnalyzeKnowledgeSummary | null;
-    error: string | null;
-  } | null>(null);
-  const [generatingTemplate, setGeneratingTemplate] = useState(false);
-  const [lastAiTemplate, setLastAiTemplate] = useState<AiBroadcastTemplateResult | null>(null);
-  const [templateFeedback, setTemplateFeedback] = useState<{
-    scopeKey: string;
-    category: BroadcastCategory;
-    missingFields: string[] | null;
-    error: string | null;
-  } | null>(null);
+  const liveUsersInScope = dashboardSummary?.kpi.users ?? uniqueFilteredMembers.length;
+
+  const aiState = useBroadcastAiState({
+    filter, allowedKabupatenIds: operator.allowedKabupatenIds,
+    liveUsersInScope, scopedHazards, selectedCategory: draft.category, setDraft,
+  });
+  const { setLastAiTemplate, setTemplateFeedback } = aiState;
+
+  useEffect(() => {
+    let active = true;
+    const handoffTimer = window.setTimeout(() => {
+      if (!active) return;
+      const handoff = consumeAnalysisDraftHandoff(operator.id);
+      if (!handoff) return;
+      setModeTab("ai");
+      setTemplateFeedback(null);
+      setLastAiTemplate(handoff.lastAiTemplate ?? null);
+      setDraft({
+        category: handoff.category,
+        internalTitle: handoff.internalTitle,
+        messageBody: handoff.messageBody,
+        isAiDraft: handoff.isAiDraft,
+        aiDraftConfirmed: false,
+      });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(handoffTimer);
+    };
+  }, [operator.id, setLastAiTemplate, setTemplateFeedback]);
 
   useEffect(() => {
     let active = true;
     void listBroadcastBatchesWithMeta()
       .then((meta) => {
         if (!active) return;
-        setBackendMode(meta.backendMode);
-        for (const batch of [...meta.batches].reverse()) addBroadcastBatch(batch);
+        for (const batch of [...meta.batches].reverse()) {
+          addBroadcastBatch(batch);
+          saveStoredBatchRef(operator.id, toStoredBatchRef(batch));
+        }
       })
       .catch(() => undefined);
     return () => {
       active = false;
       if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current);
     };
-  }, [addBroadcastBatch]);
-
-  const effectiveBackendMode = backendMode || dataSource === "live";
-  const liveUsersInScope = dashboardSummary?.kpi.users ?? uniqueFilteredMembers.length;
-  const templateReadiness = useMemo(
-    () =>
-      evaluateClientTemplateReadiness({
-        category: draft.category,
-        uniqueUsersInScope: effectiveBackendMode ? liveUsersInScope : uniqueFilteredMembers.length,
-        allowedKabupatenIds: operator.allowedKabupatenIds,
-        kabupatenId: filter.kabupatenId,
-        kecamatanId: filter.kecamatanId,
-        poskoList: effectiveBackendMode ? [] : undefined,
-        hazards: effectiveBackendMode ? scopedHazards : undefined,
-        mode: effectiveBackendMode ? "live" : "simulation",
-      }),
-    [draft.category, effectiveBackendMode, liveUsersInScope, uniqueFilteredMembers.length, operator.allowedKabupatenIds, filter.kabupatenId, filter.kecamatanId, scopedHazards]
-  );
+  }, [addBroadcastBatch, operator.id]);
 
   const visibleBatches = useMemo(
-    () => (effectiveBackendMode ? broadcastBatches.filter((b) => !b.id.startsWith("BATCH-SIM-")) : broadcastBatches),
-    [broadcastBatches, effectiveBackendMode]
+    () => broadcastBatches.filter((b) => isUuidString(b.id)),
+    [broadcastBatches]
   );
   const latestBatch = useMemo(
     () => visibleBatches.find((b) => b.id === latestBatchId) ?? visibleBatches[0] ?? null,
@@ -131,7 +137,9 @@ export function useBroadcastController() {
   const strippedMessage = stripSimulationPrefix(trimmedMessage);
   const previewRequestKey = buildPreviewRequestKey(filter, draft.category, strippedMessage);
   const matchingBePreview = bePreviewState?.key === previewRequestKey ? bePreviewState.preview : null;
-  const bePreviewExpired = matchingBePreview ? isPreviewExpiredTimestamp(matchingBePreview.expires_at, expiryNowMs) : false;
+  const bePreviewExpired = matchingBePreview
+    ? isPreviewExpiredTimestamp(matchingBePreview.expires_at, expiryNowMs)
+    : false;
   const activeBePreview = matchingBePreview && !bePreviewExpired ? matchingBePreview : null;
 
   useEffect(() => {
@@ -141,34 +149,49 @@ export function useBroadcastController() {
     return () => window.clearTimeout(timer);
   }, [reviewModalOpen, matchingBePreview, bePreviewExpired]);
 
-  const previewExpired = !effectiveBackendMode && confirmedFingerprint !== scopeFingerprint;
   const segments = computeSmsSegments(trimmedMessage);
-  const effectiveRegionLabel = filter.useRadiusFilter ? `${activeRegionLabel} (Radius ${filter.radiusKm} km)` : activeRegionLabel;
-  const requestDedupeKey = `${scopeFingerprint}|${draft.category}|${draft.internalTitle.trim()}|${trimmedMessage}`;
-  const activeRequestId = pendingRequest?.key === requestDedupeKey ? pendingRequest.id : null;
-  const canOpenReview = effectiveBackendMode
-    ? draft.internalTitle.trim().length >= 3 && strippedMessage.length >= 1 && !submitting && !previewLoading
-    : !previewExpired && targetAnalysis.validUniqueTargets.length > 0 && draft.internalTitle.trim().length >= 3 && trimmedMessage.length >= 10 && !submitting;
+  const effectiveRegionLabel = filter.useRadiusFilter
+    ? `${activeRegionLabel} (Radius ${filter.radiusKm} km)`
+    : activeRegionLabel;
+  const canOpenReview =
+    draft.internalTitle.trim().length >= 3 &&
+    strippedMessage.length >= 1 &&
+    !submitting &&
+    !previewLoading;
 
   const upsertBatchInContext = useCallback(
     (batch: BroadcastBatchRecord) => {
-      if (broadcastBatches.some((item) => item.id === batch.id)) updateBroadcastBatch(batch);
-      else addBroadcastBatch(batch);
+      if (broadcastBatches.some((item) => item.id === batch.id)) {
+        updateBroadcastBatch(batch);
+      } else {
+        addBroadcastBatch(batch);
+      }
+      saveStoredBatchRef(operator.id, toStoredBatchRef(batch));
       setLatestBatchId(batch.id);
     },
-    [addBroadcastBatch, broadcastBatches, updateBroadcastBatch]
+    [addBroadcastBatch, broadcastBatches, operator.id, updateBroadcastBatch]
   );
 
   const pollOnce = useCallback(
     async (batchId: string): Promise<BackendBroadcastBatch["status"] | null> => {
       setPollingLatest(true);
+      setPollError(null);
       try {
         const res = await pollBatchStatus(batchId);
         upsertBatchInContext(res.batch);
+        if (res.pollError) setPollError(res.pollError);
         if (!res.backendBatch) return null;
         const nextStatus = res.backendBatch.status;
         setBackendStatusById((prev) => ({ ...prev, [batchId]: nextStatus }));
         return nextStatus;
+      } catch (error: unknown) {
+        setPollError(
+          toBroadcastServiceError(
+            error,
+            "Gagal memeriksa status batch broadcast dari server."
+          ).message
+        );
+        throw error;
       } finally {
         setPollingLatest(false);
       }
@@ -180,11 +203,15 @@ export function useBroadcastController() {
     (batchId: string) => {
       const scheduleNext = (attempt: number) => {
         if (attempt >= MAX_AUTO_POLL_ATTEMPTS) return;
-        if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current);
+        if (pollTimerRef.current !== null) {
+          window.clearTimeout(pollTimerRef.current);
+        }
         pollTimerRef.current = window.setTimeout(async () => {
           try {
             const status = await pollOnce(batchId);
-            if (status && !isTerminalBackendBatchStatus(status)) scheduleNext(attempt + 1);
+            if (status && !isTerminalBackendBatchStatus(status)) {
+              scheduleNext(attempt + 1);
+            }
           } catch {
             // Stop automatic retries cleanly; operator can poll manually
           }
@@ -212,12 +239,13 @@ export function useBroadcastController() {
         regionLabel: effectiveRegionLabel,
         isAiDraft: draft.isAiDraft,
       });
-      setBackendMode(response.backendMode);
       setExpiryNowMs(Date.now());
       setBePreviewState({ key: previewRequestKey, preview: response.preview });
       return response.preview;
     } catch (error: unknown) {
-      setPreviewError(toBroadcastServiceError(error, "Gagal membuat preview target dari backend.").message);
+      setPreviewError(
+        toBroadcastServiceError(error, "Gagal membuat preview target dari backend.").message
+      );
       return null;
     } finally {
       setPreviewLoading(false);
@@ -226,23 +254,23 @@ export function useBroadcastController() {
 
   async function handleOpenReview() {
     setSubmitError(null);
-    if (!effectiveBackendMode) {
-      if (!activeRequestId) setPendingRequest({ key: requestDedupeKey, id: createClientRequestId("cuak-bcast") });
-      setReviewModalOpen(true);
-      return;
-    }
     const preview = activeBePreview ?? (await requestBackendPreview());
     if (!preview) return;
     if (preview.unique_numbers === 0) {
-      setPreviewError("Tidak ada penerima eligible pada backend untuk filter wilayah dan pesan saat ini.");
+      setPreviewError(
+        "Tidak ada penerima eligible pada backend untuk filter wilayah dan pesan saat ini."
+      );
       return;
     }
     setReviewModalOpen(true);
   }
 
-  async function confirmLiveBackendSend(): Promise<void> {
+  async function handleConfirmSend() {
+    if (submitting || (draft.isAiDraft && !draft.aiDraftConfirmed)) return;
     if (!activeBePreview) {
-      setSubmitError("Preview broadcast sudah kedaluwarsa atau berubah. Tutup dialog dan buat preview baru.");
+      setSubmitError(
+        "Preview broadcast sudah kedaluwarsa atau berubah. Tutup dialog dan buat preview baru."
+      );
       return;
     }
     let idempotencyKey = idempotencyKeysRef.current.get(activeBePreview.preview_id);
@@ -252,6 +280,7 @@ export function useBroadcastController() {
     }
     setSubmitting(true);
     setSubmitError(null);
+    setPollError(null);
     try {
       const res = await confirmBackendBroadcast({
         preview_id: activeBePreview.preview_id,
@@ -283,99 +312,76 @@ export function useBroadcastController() {
     }
   }
 
-  async function handleConfirmSend() {
-    if (submitting || (draft.isAiDraft && !draft.aiDraftConfirmed)) return;
-    if (effectiveBackendMode) {
-      await confirmLiveBackendSend();
-      return;
-    }
-    if (previewExpired) return;
-    const requestId = activeRequestId ?? createClientRequestId("cuak-bcast");
-    if (!activeRequestId) setPendingRequest({ key: requestDedupeKey, id: requestId });
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      const batch = await sendBroadcast({
-        internalTitle: draft.internalTitle.trim(),
-        category: draft.category,
-        messageBody: trimmedMessage,
-        regionLabel: effectiveRegionLabel,
-        recipientIds: targetAnalysis.validUniqueTargets.map((m) => m.userId),
-        includeStaleGps,
-        isAiDraft: draft.isAiDraft,
-        aiDraftConfirmed: draft.isAiDraft ? draft.aiDraftConfirmed : undefined,
-        clientRequestId: requestId,
-      });
-      upsertBatchInContext(batch);
-      setPendingRequest(null);
-      setReviewModalOpen(false);
-    } catch (error: unknown) {
-      setSubmitError(toBroadcastServiceError(error, "Gagal mengirim batch SMS.").message);
-    } finally {
-      setSubmitting(false);
+  function handleChangeModeTab(nextTab: BroadcastEditorModeTab) {
+    setModeTab(nextTab);
+    if (nextTab === "manual" && draft.isAiDraft) {
+      aiState.setTemplateFeedback(null);
+      aiState.setLastAiTemplate(null);
+      setDraft(
+        applyManualTemplateToDraft(
+          draft.category,
+          OPERATIONAL_BROADCAST_TEMPLATES
+        )
+      );
     }
   }
 
-  async function handleAnalyzeSituation() {
-    if (analyzingAi) return;
-    setAnalyzingAi(true);
-    setAnalysisUi((prev) => (prev?.scopeKey === aiScopeKey ? { ...prev, error: null } : null));
-    try {
-      const res = await analyzeEvacuation(buildAiScopePayload(filter));
-      setAnalysisUi({ scopeKey: aiScopeKey, result: res.analysis, knowledgeSummary: res.knowledgeSummary, error: null });
-    } catch (error: unknown) {
-      setAnalysisUi({
-        scopeKey: aiScopeKey, result: null, knowledgeSummary: null,
-        error: toBroadcastServiceError(error, "Gagal menjalankan analisis situasi AI.").message,
-      });
-    } finally {
-      setAnalyzingAi(false);
+  function handleSelectCategory(category: BroadcastCategory) {
+    aiState.setTemplateFeedback(null);
+    if (modeTab === "manual") {
+      aiState.setLastAiTemplate(null);
     }
-  }
-
-  async function handleGenerateAiTemplate() {
-    if (generatingTemplate || !templateReadiness.ready) return;
-    setGeneratingTemplate(true);
-    setTemplateFeedback(null);
-    setDraft((prev) => ({ ...prev, aiDraftConfirmed: false }));
-    try {
-      const { template } = await generateTemplate({ ...buildAiScopePayload(filter), category: draft.category });
-      setLastAiTemplate(template);
-      setDraft(applyAiTemplateToDraft(template));
-    } catch (error: unknown) {
-      const normalized = toBroadcastServiceError(error, "Gagal membuat draft template AI.");
-      setTemplateFeedback({
-        scopeKey: aiScopeKey, category: draft.category,
-        missingFields: normalized.status === 422 && normalized.missingFields?.length ? normalized.missingFields : null,
-        error: normalized.message,
-      });
-    } finally {
-      setGeneratingTemplate(false);
-    }
+    setDraft((prev) =>
+      resolveCategoryDraftChange(
+        prev,
+        category,
+        modeTab,
+        OPERATIONAL_BROADCAST_TEMPLATES
+      )
+    );
   }
 
   return {
-    filter, activeRegionLabel, effectiveRegionLabel, backendMode: effectiveBackendMode,
-    includeStaleGps, setIncludeStaleGps, draft, setDraft, targetAnalysis,
-    bePreview: activeBePreview, modalBePreview: matchingBePreview, bePreviewExpired,
-    previewLoading, previewError, requestBackendPreview,
-    previewExpired, confirmLocalPreview: () => setConfirmedFingerprint(scopeFingerprint),
-    reviewModalOpen, setReviewModalOpen, submitting, submitError, canOpenReview,
-    trimmedLength: trimmedMessage.length, segments, latestBatch,
+    filter,
+    activeRegionLabel,
+    effectiveRegionLabel,
+    modeTab,
+    handleChangeModeTab,
+    includeStaleGps,
+    setIncludeStaleGps,
+    draft,
+    setDraft,
+    bePreview: activeBePreview,
+    modalBePreview: matchingBePreview,
+    bePreviewExpired,
+    previewLoading,
+    previewError,
+    requestBackendPreview,
+    reviewModalOpen,
+    setReviewModalOpen,
+    submitting,
+    submitError,
+    canOpenReview,
+    trimmedLength: trimmedMessage.length,
+    segments,
+    latestBatch,
     latestBatchIsBackend: latestBatch ? isUuidString(latestBatch.id) : false,
     latestBatchStatus: latestBatch ? backendStatusById[latestBatch.id] : undefined,
-    pollingLatest, pollLatestBatch: () => { if (latestBatch) void pollOnce(latestBatch.id); },
-    analyzingAi, scopedAnalysis: analysisUi?.scopeKey === aiScopeKey ? analysisUi : null,
-    handleAnalyzeSituation, generatingTemplate, lastAiTemplate, templateReadiness,
-    scopedFeedback: templateFeedback?.scopeKey === aiScopeKey && templateFeedback.category === draft.category ? templateFeedback : null,
-    handleGenerateAiTemplate,
-    handleSwitchManualTemplate: (category: BroadcastCategory) => {
-      setTemplateFeedback(null); setLastAiTemplate(null);
-      setDraft(applyManualTemplateToDraft(category, OPERATIONAL_BROADCAST_TEMPLATES));
+    pollingLatest,
+    pollError,
+    pollLatestBatch: () => {
+      if (latestBatch) void pollOnce(latestBatch.id).catch(() => undefined);
     },
-    handleSelectCategory: (category: BroadcastCategory) => {
-      setTemplateFeedback(null); setDraft((prev) => ({ ...prev, category, aiDraftConfirmed: false }));
-    },
-    handleOpenReview, handleConfirmSend,
+    analyzingAi: aiState.analyzingAi,
+    scopedAnalysis: aiState.scopedAnalysis,
+    handleAnalyzeSituation: aiState.handleAnalyzeSituation,
+    generatingTemplate: aiState.generatingTemplate,
+    lastAiTemplate: aiState.lastAiTemplate,
+    templateReadiness: aiState.templateReadiness,
+    scopedFeedback: aiState.scopedFeedback,
+    handleGenerateAiTemplate: aiState.handleGenerateAiTemplate,
+    handleSelectCategory,
+    handleOpenReview,
+    handleConfirmSend,
   };
 }

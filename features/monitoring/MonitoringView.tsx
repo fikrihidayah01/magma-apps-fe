@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConsole } from "@/features/console/ConsoleContext";
 import { HazardMapLegend } from "@/features/monitoring/HazardMapLegend";
 import { MonitoringBottomDock } from "@/features/monitoring/MonitoringBottomDock";
+import { filterNonDuplicateScopedHazards } from "@/features/monitoring/regionBoundaryHelpers";
 import {
   MonitoringRightPanel,
   type MonitoringPanelTab,
@@ -114,9 +115,14 @@ export function MonitoringView() {
     [updateRadiusFilter]
   );
 
+  const visibleScopedHazards = useMemo(
+    () => filterNonDuplicateScopedHazards(scopedHazards, magma.volcanoes, magma.earthquakes),
+    [scopedHazards, magma.volcanoes, magma.earthquakes]
+  );
+
   const selectedHazard =
-    scopedHazards.find((h) => h.id === selectedHazardId) ??
-    scopedHazards[0] ??
+    visibleScopedHazards.find((h) => h.id === selectedHazardId) ??
+    visibleScopedHazards[0] ??
     null;
 
   const memberDistances = useMemo(
@@ -124,9 +130,14 @@ export function MonitoringView() {
       calculateMemberHazardDistances(uniqueFilteredMembers, scopedHazards, {
         selectedHazardId: selectedHazard?.id ?? null,
         magmaUnavailable: false,
-        selectionCenter: filter.useRadiusFilter
-          ? { lat: filter.radiusCenterLat, lng: filter.radiusCenterLng }
-          : null,
+        selectionCenter:
+          filter.useRadiusFilter &&
+          isValidCoordinatePair(filter.radiusCenterLat, filter.radiusCenterLng)
+            ? {
+                lat: filter.radiusCenterLat as number,
+                lng: filter.radiusCenterLng as number,
+              }
+            : null,
       }),
     [
       uniqueFilteredMembers,
@@ -216,6 +227,9 @@ export function MonitoringView() {
   ).length;
 
   const magmaUnavailable = magma.combinedStatus.allUnavailable;
+  const hasRegionBoundaries = allowedRegions.some(
+    (r) => Boolean(r.boundary) || r.kecamatan.some((k) => Boolean(k.boundary))
+  );
   const isLocalReferenceFallback = magma.volcanoes.length === 0;
 
   return (
@@ -317,7 +331,8 @@ export function MonitoringView() {
       >
         <HazardMapLegend
           floating
-          showLocalFallbackLegend={isLocalReferenceFallback}
+          showScopedHazardLegend={showHazardLayer && visibleScopedHazards.length > 0}
+          hasRegionBoundaries={hasRegionBoundaries}
         />
 
         <MonitoringBottomDock
@@ -326,7 +341,7 @@ export function MonitoringView() {
           uniqueFilteredCount={uniqueFilteredMembers.length}
           selectedMember={selectedMember}
           selectedHazard={selectedHazard}
-          scopedHazards={scopedHazards}
+          scopedHazards={visibleScopedHazards}
           parentFamily={parentFamily}
           selectedVolcano={selectedVolcano}
           selectedEarthquake={selectedEarthquake}
@@ -360,7 +375,7 @@ export function MonitoringView() {
           memberDistances={memberDistances}
           selectedMember={selectedMember}
           selectedHazard={selectedHazard}
-          scopedHazards={scopedHazards}
+          scopedHazards={visibleScopedHazards}
           showHazardLayer={showHazardLayer}
           showMemberLayer={showMemberLayer}
           enabledWmsLayers={enabledWmsLayers}

@@ -13,11 +13,6 @@ import {
   isMemberInScope,
 } from "../lib/geo/hazardMath.ts";
 import {
-  OPERATOR_PROFILES,
-  SIMULATED_MAGMA_HAZARDS,
-  SIMULATED_MEMBERS,
-} from "../lib/data/simulationDataset.ts";
-import {
   buildVsiWmsTileOptions,
   getVsiWmsLayerSpec,
   isValidWorkspaceQualifiedLayer,
@@ -163,20 +158,69 @@ test("Boundary: extreme valid coordinates, negative/zero radius, missing selecte
   );
 });
 
-test("Dataset: actual SIMULATED_MEMBERS and SIMULATED_MAGMA_HAZARDS for Lumajang and Sleman", () => {
-  const lumajangOp = OPERATOR_PROFILES.operator_lumajang;
+test("Dataset: inline Lumajang and Sleman member/hazard fixtures sort and evaluate radii accurately", () => {
+  const lumajangScope = ["kab-lumajang", "kab-malang"];
+  const fixtureMembers = [
+    makeMember({
+      id: "mem-01",
+      userId: "usr-01",
+      location: { latitude: -8.22, longitude: 112.95, freshness: "stale", kabupatenId: "kab-lumajang" },
+    }),
+    makeMember({
+      id: "mem-02",
+      userId: "usr-02",
+      location: { latitude: -8.13, longitude: 112.94, freshness: "current", kabupatenId: "kab-lumajang" },
+    }),
+    makeMember({
+      id: "mem-03",
+      userId: "usr-03",
+      location: { latitude: -8.15, longitude: 112.96, freshness: "current", kabupatenId: "kab-lumajang" },
+    }),
+    makeMember({
+      id: "mem-06",
+      userId: "usr-06",
+      location: { latitude: null, longitude: null, freshness: "unavailable", kabupatenId: "kab-lumajang" },
+    }),
+    makeMember({
+      id: "mem-10",
+      userId: "usr-10",
+      location: { latitude: -7.58, longitude: 110.44, freshness: "current", kabupatenId: "kab-sleman" },
+    }),
+    makeMember({
+      id: "mem-11",
+      userId: "usr-11",
+      location: { latitude: -7.65, longitude: 110.43, freshness: "current", kabupatenId: "kab-sleman" },
+    }),
+  ];
+  const fixtureHazards = [
+    makeHazard({
+      id: "magma-sim-semeru",
+      kabupatenId: "kab-lumajang",
+      latitude: -8.108,
+      longitude: 112.922,
+      recommendedRadiusKm: 8,
+    }),
+    makeHazard({
+      id: "magma-sim-merapi",
+      kabupatenId: "kab-sleman",
+      latitude: -7.541,
+      longitude: 110.446,
+      recommendedRadiusKm: 7,
+    }),
+  ];
+
   const lumajangMembers = getUniqueMembers(
-    SIMULATED_MEMBERS.filter((m) => isMemberInScope(m, lumajangOp.allowedKabupatenIds))
+    fixtureMembers.filter((m) => isMemberInScope(m, lumajangScope))
   );
-  const lumajangHazards = SIMULATED_MAGMA_HAZARDS.filter((h) =>
-    lumajangOp.allowedKabupatenIds.includes(h.kabupatenId)
+  const lumajangHazards = fixtureHazards.filter((h) =>
+    lumajangScope.includes(h.kabupatenId)
   );
   const lmjRows = calculateMemberHazardDistances(lumajangMembers, lumajangHazards, {
     selectedHazardId: "magma-sim-semeru",
   });
   const lmjById = Object.fromEntries(lmjRows.map((r) => [r.memberId, r]));
 
-  assert.equal(lmjRows.length, 9);
+  assert.equal(lmjRows.length, 4);
   assert.equal(lmjById["mem-02"].withinRecommendedRadius, true);
   assert.equal(lmjById["mem-01"].withinRecommendedRadius, false);
   assert.equal(lmjById["mem-01"].freshness, "stale");
@@ -185,12 +229,12 @@ test("Dataset: actual SIMULATED_MEMBERS and SIMULATED_MAGMA_HAZARDS for Lumajang
   assert.equal(lmjById["mem-06"].distanceToTargetKm, null);
   assert.equal(lmjRows[lmjRows.length - 1].memberId, "mem-06");
 
-  const slemanOp = OPERATOR_PROFILES.operator_sleman;
+  const slemanScope = ["kab-sleman"];
   const slemanMembers = getUniqueMembers(
-    SIMULATED_MEMBERS.filter((m) => isMemberInScope(m, slemanOp.allowedKabupatenIds))
+    fixtureMembers.filter((m) => isMemberInScope(m, slemanScope))
   );
-  const slemanHazards = SIMULATED_MAGMA_HAZARDS.filter((h) =>
-    slemanOp.allowedKabupatenIds.includes(h.kabupatenId)
+  const slemanHazards = fixtureHazards.filter((h) =>
+    slemanScope.includes(h.kabupatenId)
   );
   const slmRows = calculateMemberHazardDistances(slemanMembers, slemanHazards, {
     selectedHazardId: slemanHazards[0]?.id ?? null,

@@ -3,23 +3,19 @@
 import { useEffect } from "react";
 import { CloseXIcon, SosBeaconIcon } from "@/components/ui/Icons";
 import { buildBroadcastPreviewMessage } from "@/features/broadcast/broadcastEditorUtils";
-import { BroadcastTargetPreviewSection } from "@/features/broadcast/components/BroadcastTargetPreviewSection";
 import type { BackendBroadcastPreview } from "@/lib/api/broadcastBackendSchemas";
 import { formatTimeWib } from "@/lib/geo/hazardMath";
-
-export { BroadcastTargetPreviewSection };
 
 interface BroadcastConfirmModalProps {
   open: boolean;
   activeRegionLabel: string;
-  targetCount: number;
   segments: number;
   messageBody: string;
   isAiDraft: boolean;
   aiDraftConfirmed: boolean;
+  includeStaleGps?: boolean;
   submitting: boolean;
   submitError: string | null;
-  backendMode?: boolean;
   bePreview?: BackendBroadcastPreview | null;
   bePreviewExpired?: boolean;
   onChangeAiDraftConfirmed: (checked: boolean) => void;
@@ -30,14 +26,13 @@ interface BroadcastConfirmModalProps {
 export function BroadcastConfirmModal({
   open,
   activeRegionLabel,
-  targetCount,
   segments,
   messageBody,
   isAiDraft,
   aiDraftConfirmed,
+  includeStaleGps = false,
   submitting,
   submitError,
-  backendMode = false,
   bePreview = null,
   bePreviewExpired = false,
   onChangeAiDraftConfirmed,
@@ -58,19 +53,17 @@ export function BroadcastConfirmModal({
   if (!open) return null;
 
   const trimmed = messageBody.trim();
-  const displayTargetCount =
-    backendMode && bePreview ? bePreview.unique_numbers : targetCount;
-  const previewText =
-    backendMode && bePreview
-      ? bePreview.message
-      : buildBroadcastPreviewMessage(trimmed);
-  const displaySegments =
-    backendMode && bePreview ? bePreview.segments_per_sms : segments;
+  const displayTargetCount = bePreview ? bePreview.unique_numbers : 0;
+  const previewText = bePreview
+    ? bePreview.message
+    : buildBroadcastPreviewMessage(trimmed);
+  const displaySegments = bePreview ? bePreview.segments_per_sms : segments;
   const confirmDisabled =
     submitting ||
     (isAiDraft && !aiDraftConfirmed) ||
-    (backendMode &&
-      (bePreviewExpired || !bePreview || bePreview.unique_numbers === 0));
+    bePreviewExpired ||
+    !bePreview ||
+    bePreview.unique_numbers === 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-obsidian/45 p-4 backdrop-blur-xs">
@@ -89,7 +82,7 @@ export function BroadcastConfirmModal({
             disabled={submitting}
             aria-label="Tutup dialog konfirmasi"
             onClick={onClose}
-            className="cuak-liquid-btn inline-flex h-10 w-10 items-center justify-center text-ink hover:text-navy disabled:opacity-50"
+            className="cuak-liquid-btn inline-flex h-11 w-11 shrink-0 items-center justify-center text-ink hover:text-navy disabled:opacity-50"
           >
             <CloseXIcon />
           </button>
@@ -112,17 +105,25 @@ export function BroadcastConfirmModal({
             <dt className="text-muted">Estimasi Segmen:</dt>
             <dd className="font-mono text-ink">
               {displaySegments} segmen (
-              {backendMode && bePreview
+              {bePreview
                 ? `${bePreview.encoding}, ${bePreview.message.length} karakter`
                 : `${trimmed.length} karakter`}
               )
             </dd>
           </div>
-          {backendMode && bePreview ? (
+          {bePreview ? (
             <div className="flex justify-between gap-2">
               <dt className="text-muted">Preview Berlaku Hingga:</dt>
               <dd className="font-mono font-semibold text-navy">
                 {formatTimeWib(bePreview.expires_at)}
+              </dd>
+            </div>
+          ) : null}
+          {includeStaleGps ? (
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted">Preferensi GPS Basi:</dt>
+              <dd className="text-right font-semibold text-status-warn">
+                Dikecualikan server (&lt;= 30m)
               </dd>
             </div>
           ) : null}
@@ -155,7 +156,7 @@ export function BroadcastConfirmModal({
           </label>
         ) : null}
 
-        {backendMode && bePreviewExpired ? (
+        {bePreviewExpired ? (
           <div
             role="alert"
             className="cuak-liquid-glass-sub cuak-glass-tone-warn mt-3 flex items-start gap-2 p-3 text-xs font-semibold text-status-warn"

@@ -85,6 +85,8 @@ export function buildMonitoringFilterParams(
 
   if (
     filter.useRadiusFilter &&
+    filter.radiusCenterLat !== null &&
+    filter.radiusCenterLng !== null &&
     Number.isFinite(filter.radiusCenterLat) &&
     Number.isFinite(filter.radiusCenterLng) &&
     Number.isFinite(filter.radiusKm)

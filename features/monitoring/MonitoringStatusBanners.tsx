@@ -32,6 +32,12 @@ export function MonitoringStatusBanners({
   onUpdateRadiusFilter,
   onResetRegionFilter,
 }: MonitoringStatusBannersProps) {
+  const hasRadiusCenter =
+    filter.radiusCenterLat !== null &&
+    filter.radiusCenterLng !== null &&
+    Number.isFinite(filter.radiusCenterLat) &&
+    Number.isFinite(filter.radiusCenterLng);
+
   return (
     <>
       {magmaStatus.isDegraded ? (
@@ -111,10 +117,12 @@ export function MonitoringStatusBanners({
               <input
                 type="checkbox"
                 checked={filter.useRadiusFilter}
-                onChange={(e) =>
-                  onUpdateRadiusFilter({ useRadiusFilter: e.target.checked })
-                }
-                className="h-4 w-4 accent-primary-strong"
+                disabled={!hasRadiusCenter && !filter.useRadiusFilter}
+                onChange={(e) => {
+                  if (e.target.checked && !hasRadiusCenter) return;
+                  onUpdateRadiusFilter({ useRadiusFilter: e.target.checked });
+                }}
+                className="h-4 w-4 accent-primary-strong disabled:cursor-not-allowed disabled:opacity-50"
               />
               <span>Aktifkan Radius Seleksi Operator</span>
             </label>

@@ -180,13 +180,6 @@ export const operatorFamilyIdUuidSchema = z.uuid(
   "ID keluarga harus berupa UUID yang valid."
 );
 
-export const operatorFamilyIdSimSchema = z
-  .string()
-  .trim()
-  .min(1, "ID keluarga wajib diisi.")
-  .max(128, "ID keluarga maksimal 128 karakter.")
-  .regex(/^[a-zA-Z0-9_-]+$/, "Format ID keluarga tidak valid.");
-
 export const backendMonitoringFilterSchema = z.object({
   city_id: z.string().optional(),
   district_id: z.string().optional(),

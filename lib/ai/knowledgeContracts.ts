@@ -1,7 +1,3 @@
-import {
-  SIMULATED_FAMILY_CIRCLES,
-  SIMULATED_MEMBERS,
-} from "@/lib/data/simulationDataset";
 import type { PiiSafeDynamicKnowledge } from "@/lib/validation/schemas";
 import type { BroadcastCategory, DemoFaultMode } from "@/types/cuak";
 
@@ -11,8 +7,8 @@ export interface RegionContextInput {
   kecamatanId: string;
   useRadiusFilter: boolean;
   radiusKm: number;
-  radiusCenterLat: number;
-  radiusCenterLng: number;
+  radiusCenterLat: number | null;
+  radiusCenterLng: number | null;
   faultMode?: DemoFaultMode;
   operatorToken?: string;
   regionLabel?: string;
@@ -65,8 +61,16 @@ const COORD_DECIMAL_RE = /-?\d{1,3}\.\d{3,}/;
 const SAFE_RADIUS_SCALAR_RE =
   /"(?:radiusKm|recommendedRadiusKm)"\s*:\s*\d+(?:\.\d+)?/g;
 const FAMILY_CODE_RE = /\bFC-[A-Z0-9-]+\b/i;
+const EMAIL_PATTERN_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
+const FORBIDDEN_PII_KEY_RE =
+  /"(?:displayName|display_name|maskedPhone|masked_phone|phone_e164|phoneNumber|email|checkInNote|check_in_note|latitude|longitude|accuracyMeters|locationLabel|userId|user_id|inviteCode|invite_code)"\s*:/i;
+const CITIZEN_NAME_LABEL_RE =
+  /\b(?:nama\s+(?:warga|lengkap|anggota)|display\s*name)\s*:/i;
 
-export function assertNoPiiInString(serializedPrompt: string): void {
+export function assertNoPiiInString(
+  serializedPrompt: string,
+  extraForbiddenTokens?: readonly string[]
+): void {
   const withoutIsoTimestamps = serializedPrompt.replace(ISO_TIMESTAMP_RE, " ");
 
   if (
@@ -89,20 +93,29 @@ export function assertNoPiiInString(serializedPrompt: string): void {
   if (FAMILY_CODE_RE.test(withoutIsoTimestamps)) {
     throw new PiiLeakDetectedError("Terdeteksi kode keluarga pada payload AI.");
   }
-
-  const lowerPrompt = serializedPrompt.toLowerCase();
-  for (const member of SIMULATED_MEMBERS) {
-    if (lowerPrompt.includes(member.displayName.toLowerCase())) {
-      throw new PiiLeakDetectedError(
-        "Terdeteksi nama anggota warga pada payload AI."
-      );
-    }
+  if (EMAIL_PATTERN_RE.test(withoutIsoTimestamps)) {
+    throw new PiiLeakDetectedError("Terdeteksi alamat email pada payload AI.");
   }
-  for (const circle of SIMULATED_FAMILY_CIRCLES) {
-    if (lowerPrompt.includes(circle.code.toLowerCase())) {
-      throw new PiiLeakDetectedError(
-        "Terdeteksi kode lingkaran keluarga pada payload AI."
-      );
+  if (FORBIDDEN_PII_KEY_RE.test(withoutIsoTimestamps)) {
+    throw new PiiLeakDetectedError(
+      "Terdeteksi field PII terlarang pada struktur payload AI."
+    );
+  }
+  if (CITIZEN_NAME_LABEL_RE.test(withoutIsoTimestamps)) {
+    throw new PiiLeakDetectedError(
+      "Terdeteksi label identitas nama warga pada payload AI."
+    );
+  }
+
+  if (extraForbiddenTokens && extraForbiddenTokens.length > 0) {
+    const lowerPrompt = serializedPrompt.toLowerCase();
+    for (const token of extraForbiddenTokens) {
+      const normalized = token.trim().toLowerCase();
+      if (normalized.length > 0 && lowerPrompt.includes(normalized)) {
+        throw new PiiLeakDetectedError(
+          "Terdeteksi token identitas sensitif pada payload AI."
+        );
+      }
     }
   }
 }
@@ -166,6 +179,9 @@ export function checkTemplateDataReadiness(
       );
     }
   }
+
+  // checkin_request and aid_info require active telemetry only; live Go BE has poskoList: []
+  // so aid_info must not be blocked with 422 when verified posko data is absent.
 
   if (missingFields.length > 0) {
     return {

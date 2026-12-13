@@ -30,18 +30,22 @@ export function LatestBatchSummaryCard({
   isBackendBatch,
   backendStatus,
   pollingStatus = false,
+  pollError = null,
   onPollStatus,
 }: {
   batch: BroadcastBatchRecord;
   isBackendBatch?: boolean;
   backendStatus?: BackendBroadcastBatch["status"];
   pollingStatus?: boolean;
+  pollError?: string | null;
   onPollStatus?: () => void;
 }) {
   const isLiveBackend = isBackendBatch ?? isUuidString(batch.id);
   const gatewayMeta = isLiveBackend
     ? {
-        label: "Backend Live (Simulasi)",
+        label: batch.isSimulated
+          ? "Backend (Simulasi)"
+          : "Backend Live (httpSMS)",
         badgeClass: "border-primary-strong/25 bg-primary-soft text-primary-strong",
       }
     : GATEWAY_MODE_META[batch.gatewayMode];
@@ -119,7 +123,7 @@ export function LatestBatchSummaryCard({
               type="button"
               disabled={pollingStatus}
               onClick={onPollStatus}
-              className="cuak-liquid-btn inline-flex min-h-10 items-center gap-1.5 px-3 text-xs font-semibold text-navy hover:text-primary-strong disabled:opacity-50"
+              className="cuak-liquid-btn inline-flex min-h-11 items-center gap-1.5 px-3.5 text-xs font-semibold text-navy hover:text-primary-strong disabled:opacity-50"
             >
               <RefreshSpinIcon
                 className={`h-3.5 w-3.5 ${pollingStatus ? "animate-spin" : ""}`}
@@ -132,6 +136,15 @@ export function LatestBatchSummaryCard({
           </span>
         </div>
       </div>
+
+      {pollError ? (
+        <div
+          role="alert"
+          className="cuak-liquid-glass-sub cuak-glass-tone-critical mt-3 px-3.5 py-2.5 text-xs font-medium text-status-sos"
+        >
+          {pollError}
+        </div>
+      ) : null}
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {metrics.map((metric) => {

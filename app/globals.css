@@ -377,8 +377,8 @@
 
   .cuak-liquid-btn-primary {
     border-color: rgba(255, 224, 208, 0.75);
-    background-color: rgba(207, 72, 16, 0.88);
-    background-image: linear-gradient(155deg, rgba(242, 114, 56, 0.96) 0%, rgba(200, 66, 12, 0.88) 55%, rgba(184, 61, 10, 0.94) 100%);
+    background-color: #b83d0a;
+    background-image: linear-gradient(155deg, #cf4810 0%, #b83d0a 55%, #9a3006 100%);
     box-shadow: 0 6px 18px -4px rgba(184, 61, 10, 0.42), inset 1px 1.5px 1px rgba(255, 255, 255, 0.52), inset -1px -1px 1px rgba(255, 255, 255, 0.22);
   }
 

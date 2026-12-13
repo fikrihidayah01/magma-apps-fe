@@ -7,12 +7,12 @@ import {
   backendToFeCategory,
   broadcastPreviewBffRequestSchema,
   feToBackendCategory,
+  isUuidString,
   stripLeadingSimulationPrefix,
   type BackendBroadcastBatch,
 } from "@/lib/api/broadcastBackendSchemas";
 import {
   authorizeOperator,
-  buildSimulationPreview,
   checkSameOrigin,
   cleanFilterPayload,
   computeSummary,
@@ -147,7 +147,7 @@ export function mapBackendBatchToRecord(
     targetCount: recipients.length,
     summary: computeSummary(recipients),
     recipients,
-    gatewayMode: "simulation",
+    gatewayMode: beBatch.mode === "simulation" ? "simulation" : "httpsms_live",
     isSimulated: beBatch.mode === "simulation",
     allowedKabupatenIds: [...session.allowedKabupatenIds],
     operatorId: session.id,
@@ -171,6 +171,10 @@ export async function handlePostBroadcastPreview(
   const originError = checkSameOrigin(request);
   if (originError) return originError;
 
+  if (!isBackendConfigured()) {
+    return errorJson(503, "Layanan backend belum dikonfigurasi.");
+  }
+
   const auth = await authorizeOperator(deps, request);
   if ("response" in auth) return auth.response;
 
@@ -187,10 +191,6 @@ export async function handlePostBroadcastPreview(
   const runeLength = [...strippedMessage].length;
   if (runeLength < 1 || runeLength > 480) {
     return errorJson(422, "Isi pesan preview broadcast wajib antara 1 hingga 480 karakter.");
-  }
-
-  if (!isBackendConfigured()) {
-    return okJson({ preview: buildSimulationPreview(parsed.data, strippedMessage, auth.session), backendMode: false }, 201);
   }
 
   const token = await resolveLiveToken(request, deps);
@@ -230,6 +230,18 @@ export async function handlePostBroadcastPreview(
 
     return okJson({ preview, backendMode: true }, 201);
   } catch (error: unknown) {
+    if (
+      error instanceof BackendApiError &&
+      (error.status === 400 || error.status === 422) &&
+      parsed.data.category === "aid_info" &&
+      /category|enum|kategori|invalid/i.test(error.message)
+    ) {
+      return errorJson(
+        error.status,
+        'Kategori "Informasi Bantuan" (aid_information) belum didukung oleh enum preview pada backend Go saat ini. Gunakan kategori lain atau koordinasikan pembaruan enum backend.',
+        { code: error.code, requestId: error.requestId }
+      );
+    }
     return mapBackendErrorResponse(error, "Gagal membuat preview target broadcast dari backend.");
   }
 }
@@ -287,7 +299,9 @@ export async function handleLivePostBroadcast(
 
     const beBatch = parsedBatch.data;
     const cache = getLiveCache();
-    const cachedPreview = cache.previewsById.get(beBatch.preview_id);
+    const rawPreview = cache.previewsById.get(beBatch.preview_id);
+    const cachedPreview =
+      rawPreview?.operatorId === session.id ? rawPreview : undefined;
     const batch = mapBackendBatchToRecord(
       beBatch,
       {
@@ -319,7 +333,9 @@ export async function handleLiveGetBroadcastStatus(
   if (!token) return errorJson(401, "Sesi operator tidak aktif atau belum login.");
 
   const batchId = new URL(request.url).searchParams.get("batchId")?.trim();
-  if (!batchId) return errorJson(400, "Parameter batchId wajib diisi.");
+  if (!batchId || !isUuidString(batchId)) {
+    return errorJson(400, "Parameter batchId wajib berupa UUID yang valid.");
+  }
 
   try {
     const res = await backendRequest<unknown>({
@@ -337,8 +353,14 @@ export async function handleLiveGetBroadcastStatus(
 
     const beBatch = parsedBatch.data;
     const cache = getLiveCache();
-    const prevBatch = cache.batchesById.get(beBatch.batch_id);
-    const cachedPreview = cache.previewsById.get(beBatch.preview_id);
+    const existingOwner = cache.batchOwnerById.get(beBatch.batch_id);
+    const prevBatch =
+      existingOwner === session.id
+        ? cache.batchesById.get(beBatch.batch_id)
+        : undefined;
+    const rawPreview = cache.previewsById.get(beBatch.preview_id);
+    const cachedPreview =
+      rawPreview?.operatorId === session.id ? rawPreview : undefined;
     const batch = mapBackendBatchToRecord(
       beBatch,
       {
@@ -352,9 +374,11 @@ export async function handleLiveGetBroadcastStatus(
       session
     );
 
-    cache.batchesById.set(batch.id, batch);
-    cache.batchOwnerById.set(batch.id, session.id);
-    pruneBatchCacheIfNeeded(cache);
+    if (!existingOwner || existingOwner === session.id) {
+      cache.batchesById.set(batch.id, batch);
+      cache.batchOwnerById.set(batch.id, session.id);
+      pruneBatchCacheIfNeeded(cache);
+    }
 
     return okJson({ batch, backendBatch: beBatch }, 200);
   } catch (error: unknown) {

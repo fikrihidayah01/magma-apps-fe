@@ -25,10 +25,14 @@ const CITIZEN_LEGEND = [
 export function HazardMapLegend({
   compact = false,
   showLocalFallbackLegend = false,
+  showScopedHazardLegend = false,
+  hasRegionBoundaries = false,
   floating = false,
 }: {
   compact?: boolean;
   showLocalFallbackLegend?: boolean;
+  showScopedHazardLegend?: boolean;
+  hasRegionBoundaries?: boolean;
   floating?: boolean;
 }) {
   return (
@@ -108,10 +112,17 @@ export function HazardMapLegend({
         </span>
       ) : null}
 
-      {showLocalFallbackLegend ? (
-        <span className="inline-flex items-center gap-1.5 font-medium text-status-stale">
-          <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-status-stale bg-status-stale-soft" />
-          <span>Referensi Lokal (Non-Resmi)</span>
+      {showScopedHazardLegend || showLocalFallbackLegend ? (
+        <span className="inline-flex items-center gap-1.5 font-medium text-status-warn">
+          <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-status-warn bg-status-warn-soft" />
+          <span>Gerakan Tanah / Hazard Backend</span>
+        </span>
+      ) : null}
+
+      {hasRegionBoundaries ? (
+        <span className="inline-flex items-center gap-1.5 font-medium text-navy">
+          <span className="inline-block h-3.5 w-3.5 rounded-xs border-2 border-navy bg-navy/10" />
+          <span>Batas Wilayah Izin</span>
         </span>
       ) : null}
     </div>

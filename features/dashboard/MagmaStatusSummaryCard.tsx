@@ -102,7 +102,7 @@ export function MagmaStatusSummaryCard({
                 isRefreshing ? "Menyegarkan data MAGMA" : "Segarkan data MAGMA"
               }
               title={isRefreshing ? "Menyegarkan..." : "Segarkan"}
-              className="cuak-liquid-btn inline-flex h-9 w-9 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy disabled:opacity-50"
+              className="cuak-liquid-btn inline-flex h-11 w-11 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy disabled:opacity-50"
             >
               <RefreshSpinIcon
                 className={`h-[18px] w-[18px] ${isRefreshing ? "animate-spin" : ""}`}
@@ -112,7 +112,7 @@ export function MagmaStatusSummaryCard({
               href="/monitoring"
               aria-label="Inspeksi Peta Lengkap"
               title="Inspeksi Peta Lengkap"
-              className="cuak-liquid-btn inline-flex h-9 w-9 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy"
+              className="cuak-liquid-btn inline-flex h-11 w-11 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy"
             >
               <ExpandDiagonalIcon className="h-[18px] w-[18px]" />
             </Link>

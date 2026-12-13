@@ -1,8 +1,4 @@
-import {
-  OPERATIONAL_BROADCAST_TEMPLATES,
-  OPERATIONAL_MAGMA_HAZARDS,
-} from "@/lib/data/operatorDataset";
-import { SIMULATED_POSKO } from "@/lib/data/poskoDataset";
+import { OPERATIONAL_BROADCAST_TEMPLATES } from "@/features/broadcast/broadcastTemplates";
 import { computeSmsSegments } from "@/lib/geo/hazardMath";
 import type {
   AiBroadcastTemplateResult,
@@ -29,6 +25,7 @@ export const BROADCAST_CATEGORIES: BroadcastCategory[] = [
   "checkin_request",
   "evacuation_instruction",
   "post_change",
+  "aid_info",
 ];
 
 export const BROADCAST_CATEGORY_LABELS: Record<BroadcastCategory, string> = {
@@ -36,6 +33,7 @@ export const BROADCAST_CATEGORY_LABELS: Record<BroadcastCategory, string> = {
   checkin_request: "Permintaan Konfirmasi",
   evacuation_instruction: "Instruksi Evakuasi Terverifikasi",
   post_change: "Perubahan Posko",
+  aid_info: "Informasi Bantuan",
 };
 
 export const GATEWAY_MODE_META: Record<
@@ -55,6 +53,8 @@ export const GATEWAY_MODE_META: Record<
     badgeClass: "border-status-safe/30 bg-status-safe-soft text-status-safe",
   },
 };
+
+export type BroadcastEditorModeTab = "manual" | "ai";
 
 export interface EditorDraftState {
   category: BroadcastCategory;
@@ -98,6 +98,21 @@ export function applyManualTemplateToDraft(
   };
 }
 
+export function resolveCategoryDraftChange(
+  prev: EditorDraftState,
+  category: BroadcastCategory,
+  modeTab: BroadcastEditorModeTab,
+  templates: Record<
+    BroadcastCategory,
+    { label: string; defaultTitle: string; body: string }
+  > = OPERATIONAL_BROADCAST_TEMPLATES
+): EditorDraftState {
+  if (modeTab === "manual") {
+    return applyManualTemplateToDraft(category, templates);
+  }
+  return { ...prev, category, aiDraftConfirmed: false };
+}
+
 export function invalidateAiConfirmation(
   draft: EditorDraftState
 ): EditorDraftState {
@@ -122,16 +137,12 @@ export function evaluateClientTemplateReadiness(params: {
   mode?: "simulation" | "live";
 }): ClientTemplateReadiness {
   const missingFields: string[] = [];
-  const isLiveMode = params.mode === "live";
-  const poskoSource = params.poskoList ?? (isLiveMode ? [] : SIMULATED_POSKO);
-  const hazardSource =
-    params.hazards ?? (isLiveMode ? [] : OPERATIONAL_MAGMA_HAZARDS);
+  const poskoSource = params.poskoList ?? [];
+  const hazardSource = params.hazards ?? [];
   const faultMode = params.faultMode ?? "normal";
 
   const isTelemetryFault =
-    faultMode === "error" ||
-    faultMode === "loading" ||
-    faultMode === "empty";
+    faultMode === "error" || faultMode === "loading" || faultMode === "empty";
 
   if (isTelemetryFault || params.uniqueUsersInScope === 0) {
     missingFields.push(
@@ -140,31 +151,23 @@ export function evaluateClientTemplateReadiness(params: {
   }
 
   const magmaAvailable =
-    faultMode !== "magma_down" &&
-    faultMode !== "error" &&
-    faultMode !== "loading";
+    faultMode !== "magma_down" && faultMode !== "error" && faultMode !== "loading";
 
   const scopedHazards = !magmaAvailable
     ? []
-    : isLiveMode
-      ? hazardSource.filter(
-          (hazard) =>
-            !hazard.kabupatenId ||
-            ((params.allowedKabupatenIds.includes(hazard.kabupatenId) ||
-              params.kabupatenId === hazard.kabupatenId) &&
-              (params.kabupatenId === "all" ||
-                hazard.kabupatenId === params.kabupatenId))
-        )
-      : hazardSource.filter(
-          (hazard) =>
-            params.allowedKabupatenIds.includes(hazard.kabupatenId) &&
+    : hazardSource.filter(
+        (hazard) =>
+          !hazard.kabupatenId ||
+          ((params.allowedKabupatenIds.includes(hazard.kabupatenId) ||
+            params.kabupatenId === hazard.kabupatenId) &&
             (params.kabupatenId === "all" ||
-              hazard.kabupatenId === params.kabupatenId)
-        );
+              hazard.kabupatenId === params.kabupatenId))
+      );
 
   const scopedPosko = poskoSource.filter(
     (posko) =>
-      params.allowedKabupatenIds.includes(posko.kabupatenId) &&
+      (params.allowedKabupatenIds.includes(posko.kabupatenId) ||
+        params.kabupatenId === posko.kabupatenId) &&
       (params.kabupatenId === "all" ||
         posko.kabupatenId === params.kabupatenId) &&
       (params.kecamatanId === "all" || posko.kecamatanId === params.kecamatanId)
@@ -205,6 +208,8 @@ export function evaluateClientTemplateReadiness(params: {
       );
     }
   }
+
+  // checkin_request and aid_info require active telemetry only (not gated on poskoList/MAGMA).
 
   if (missingFields.length > 0) {
     return {
@@ -351,8 +356,8 @@ export function buildAiScopePayload(
     kecamatanId: string;
     useRadiusFilter: boolean;
     radiusKm: number;
-    radiusCenterLat: number;
-    radiusCenterLng: number;
+    radiusCenterLat: number | null;
+    radiusCenterLng: number | null;
   },
   faultMode: DemoFaultMode = "normal"
 ) {
@@ -365,29 +370,4 @@ export function buildAiScopePayload(
     radiusCenterLng: filter.radiusCenterLng,
     faultMode,
   };
-}
-
-export function getTargetSummaryRows(analysis: TargetAnalysisResult) {
-  return [
-    {
-      label: "Tanpa nomor / tanpa izin SMS:",
-      value: `${analysis.excludedNoPhoneOrConsent} dikecualikan`,
-      valueClass: "text-ink",
-    },
-    {
-      label: "Lokasi GPS tidak tersedia:",
-      value: `${analysis.excludedUnavailableGps} dikecualikan`,
-      valueClass: "text-ink",
-    },
-    {
-      label: "Duplikat nomor sama dide-duplikasi:",
-      value: `${analysis.duplicatePhoneCount} digabung`,
-      valueClass: "text-ink",
-    },
-    {
-      label: "Warga dengan GPS basi (>30m):",
-      value: `${analysis.staleCount} ditemukan`,
-      valueClass: "text-status-stale",
-    },
-  ];
 }

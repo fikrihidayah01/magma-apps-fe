@@ -178,28 +178,148 @@ describe("Broadcast BE Integration & Client Utilities", () => {
     );
   });
 
-  it("POST /api/broadcast/preview supports simulation fallback when BACKEND_API_URL is unset", async () => {
-    await withEnvAndAxiosAdapter({ BACKEND_API_URL: undefined }, null, async () => {
+  it("fails closed with 503 and NO_STORE_HEADERS across all /api/broadcast* routes when BACKEND_API_URL is unset", async () => {
+    await withEnvAndAxiosAdapter({ BACKEND_API_URL: undefined }, null, async (recorded) => {
       const simCookie = "cuak_operator_session=operator_lumajang";
-      const res = await previewPost(
+
+      const crossOriginPreview = await previewPost(
         makeReq(
           "/api/broadcast/preview",
           "POST",
-          {
-            filter: { city_id: "kab-lumajang" },
-            category: "checkin_request",
-            message: "Mohon konfirmasi keselamatan keluarga Anda.",
-          },
+          { filter: { city_id: "kab-lumajang" }, category: "hazard_info", message: "Tes" },
+          { Origin: "https://evil.example", Cookie: simCookie }
+        )
+      );
+      assert.equal(crossOriginPreview.status, 403);
+      assert.equal(crossOriginPreview.headers.get("cache-control"), EXPECTED_NO_STORE);
+
+      const previewRes = await previewPost(
+        makeReq(
+          "/api/broadcast/preview",
+          "POST",
+          { filter: { city_id: "kab-lumajang" }, category: "checkin_request", message: "Tes pesan" },
           { Cookie: simCookie }
         )
       );
-      assert.equal(res.status, 201);
-      assert.equal(res.headers.get("cache-control"), EXPECTED_NO_STORE);
-      const data = (await res.json()) as { backendMode: boolean; preview: { message: string; unique_numbers: number } };
-      assert.equal(data.backendMode, false);
-      assert.equal(data.preview.message.startsWith("[SIMULASI CUAK] "), true);
-      assert.ok(data.preview.unique_numbers > 0);
+      assert.equal(previewRes.status, 503);
+      assert.equal(previewRes.headers.get("cache-control"), EXPECTED_NO_STORE);
+
+      const getRes = await broadcastGet(makeReq("/api/broadcast", "GET", undefined, { Cookie: simCookie }));
+      assert.equal(getRes.status, 503);
+      assert.equal(getRes.headers.get("cache-control"), EXPECTED_NO_STORE);
+
+      const postRes = await broadcastPost(
+        makeReq("/api/broadcast", "POST", { preview_id: PREVIEW_UUID }, { Cookie: "" })
+      );
+      assert.equal(postRes.status, 503);
+      assert.equal(postRes.headers.get("cache-control"), EXPECTED_NO_STORE);
+
+      const statusRes = await statusGet(
+        makeReq(`/api/broadcast/status?batchId=${BATCH_UUID}`, "GET", undefined, { Cookie: simCookie })
+      );
+      assert.equal(statusRes.status, 503);
+      assert.equal(statusRes.headers.get("cache-control"), EXPECTED_NO_STORE);
+
+      const resendRes = await resendPost(
+        makeReq("/api/broadcast/resend", "POST", { batchId: BATCH_UUID, recipientIds: ["r1"] }, { Cookie: simCookie })
+      );
+      assert.equal(resendRes.status, 503);
+      assert.equal(resendRes.headers.get("cache-control"), EXPECTED_NO_STORE);
+      assert.equal(recorded.length, 0);
     });
+  });
+
+  it("isolates __cuakLiveBroadcastCache per operator and recovers cold-start status with accurate gatewayMode", async () => {
+    let activeOperatorId = "op-live-1";
+    await withEnvAndAxiosAdapter(
+      LIVE_ENV,
+      async (config) => {
+        if (config.url === "/api/v1/operator/me") {
+          return {
+            status: 200,
+            statusText: "OK",
+            headers: new AxiosHeaders(),
+            data: {
+              request_id: "req-me",
+              payload: { id: activeOperatorId, username: activeOperatorId, region_ids: ["kab-lumajang"] },
+            },
+          };
+        }
+        if (config.url === "/api/v1/operator/broadcasts/preview") return makePreviewResponse();
+        if (config.url === "/api/v1/operator/broadcasts") return makeBatchResponse("queued");
+        if (config.url === `/api/v1/operator/broadcasts/${BATCH_UUID}`) {
+          return {
+            status: 200,
+            statusText: "OK",
+            headers: new AxiosHeaders(),
+            data: {
+              request_id: "req-batch-live",
+              payload: {
+                batch_id: BATCH_UUID,
+                preview_id: PREVIEW_UUID,
+                mode: "live",
+                status: "completed",
+                created_at: "2026-12-12T15:05:00Z",
+                finished_at: "2026-12-12T15:05:10Z",
+                recipients: [{ masked_phone: "+62 812-****-0101", status: "queued" }],
+              },
+            },
+          };
+        }
+        return { status: 404, statusText: "Not Found", headers: new AxiosHeaders(), data: {} };
+      },
+      async () => {
+        await previewPost(
+          makeReq("/api/broadcast/preview", "POST", {
+            filter: { city_id: "kab-lumajang" },
+            category: "hazard_info",
+            message: "Waspada erupsi G. Semeru.",
+            internalTitle: "Rahasia Operator 1",
+            regionLabel: "Kab. Lumajang",
+          })
+        );
+        await broadcastPost(makeReq("/api/broadcast", "POST", { preview_id: PREVIEW_UUID }));
+
+        activeOperatorId = "op-live-2";
+        const op2List = await broadcastGet(makeReq("/api/broadcast", "GET"));
+        assert.equal(op2List.status, 200);
+        const op2ListJson = (await op2List.json()) as { batches: Array<{ id: string }> };
+        assert.equal(op2ListJson.batches.length, 0);
+
+        const op2Status = await statusGet(makeReq(`/api/broadcast/status?batchId=${BATCH_UUID}`, "GET"));
+        assert.equal(op2Status.status, 200);
+        const op2StatusJson = (await op2Status.json()) as {
+          batch: { internalTitle: string; gatewayMode: string; isSimulated: boolean };
+        };
+        assert.equal(op2StatusJson.batch.internalTitle, "Batch Broadcast Backend");
+        assert.equal(op2StatusJson.batch.gatewayMode, "httpsms_live");
+        assert.equal(op2StatusJson.batch.isSimulated, false);
+
+        activeOperatorId = "op-live-1";
+        const op1ListAfterOp2Poll = await broadcastGet(makeReq("/api/broadcast", "GET"));
+        assert.equal(op1ListAfterOp2Poll.status, 200);
+        const op1ListJson = (await op1ListAfterOp2Poll.json()) as {
+          batches: Array<{ id: string; internalTitle: string }>;
+        };
+        assert.equal(op1ListJson.batches.length, 1);
+        assert.equal(op1ListJson.batches[0]?.id, BATCH_UUID);
+        assert.equal(op1ListJson.batches[0]?.internalTitle, "Rahasia Operator 1");
+
+        const invalidBatchRes = await statusGet(makeReq("/api/broadcast/status?batchId=../me", "GET"));
+        assert.equal(invalidBatchRes.status, 400);
+
+        resetLiveBroadcastCacheForTest();
+        const coldStatus = await statusGet(makeReq(`/api/broadcast/status?batchId=${BATCH_UUID}`, "GET"));
+        assert.equal(coldStatus.status, 200);
+        const coldJson = (await coldStatus.json()) as {
+          batch: { internalTitle: string; regionLabel: string; messageBody: string; gatewayMode: string };
+        };
+        assert.equal(coldJson.batch.internalTitle, "Batch Broadcast Backend");
+        assert.equal(coldJson.batch.regionLabel, "Wilayah Scope Operator");
+        assert.equal(coldJson.batch.messageBody, "(Pesan tersimpan di backend)");
+        assert.equal(coldJson.batch.gatewayMode, "httpsms_live");
+      }
+    );
   });
 
   it("POST /api/broadcast, GET /api/broadcast, GET /api/broadcast/status, and POST /api/broadcast/resend work in live mode", async () => {
@@ -353,5 +473,71 @@ describe("Broadcast BE Integration & Client Utilities", () => {
       category: "post_change", uniqueUsersInScope: 5, allowedKabupatenIds: ["demo-a"],
       kabupatenId: "demo-city", kecamatanId: "all", poskoList: [], hazards: liveHazards, mode: "live",
     }).ready, false);
+    assert.equal(evaluateClientTemplateReadiness({
+      category: "aid_info", uniqueUsersInScope: 5, allowedKabupatenIds: ["demo-a"],
+      kabupatenId: "demo-city", kecamatanId: "all", poskoList: [], hazards: [], mode: "live",
+    }).ready, true);
+  });
+
+  it("POST /api/broadcast/preview maps aid_info <-> aid_information and reports Go BE enum rejection honestly", async () => {
+    await withEnvAndAxiosAdapter(
+      LIVE_ENV,
+      async (config) => {
+        if (config.url === "/api/v1/operator/me") return makeMeResponse();
+        return {
+          status: 201,
+          statusText: "Created",
+          headers: new AxiosHeaders(),
+          data: {
+            request_id: "req-prev-aid",
+            payload: {
+              ...makePreviewResponse().data.payload,
+              category: "aid_information",
+              message: "Informasi bantuan logistik tersedia di posko kecamatan.",
+            },
+          },
+        };
+      },
+      async (recorded) => {
+        const res = await previewPost(
+          makeReq("/api/broadcast/preview", "POST", {
+            filter: { city_id: "kab-lumajang" },
+            category: "aid_info",
+            message: "Informasi bantuan logistik tersedia di posko kecamatan.",
+          })
+        );
+        assert.equal(res.status, 201);
+        const previewCall = recorded.find((c) => c.url === "/api/v1/operator/broadcasts/preview");
+        assert.deepEqual((previewCall?.data as { category?: string })?.category, "aid_information");
+      }
+    );
+
+    await withEnvAndAxiosAdapter(
+      LIVE_ENV,
+      async (config) => {
+        if (config.url === "/api/v1/operator/me") return makeMeResponse();
+        return {
+          status: 422,
+          statusText: "Unprocessable Entity",
+          headers: new AxiosHeaders(),
+          data: {
+            request_id: "req-422-cat",
+            payload: { error: { code: 422, message: "invalid category enum" } },
+          },
+        };
+      },
+      async () => {
+        const res = await previewPost(
+          makeReq("/api/broadcast/preview", "POST", {
+            filter: { city_id: "kab-lumajang" },
+            category: "aid_info",
+            message: "Informasi bantuan logistik tersedia di posko kecamatan.",
+          })
+        );
+        assert.equal(res.status, 422);
+        const body = (await res.json()) as { message: string };
+        assert.equal(body.message.includes("aid_information"), true);
+      }
+    );
   });
 });

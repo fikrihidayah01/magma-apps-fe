@@ -4,6 +4,7 @@ import {
   FreshnessBadge,
   SafetyStatusBadge,
 } from "@/components/ui/StatusBadges";
+import { getScopedHazardAttribution } from "@/features/monitoring/regionBoundaryHelpers";
 import { formatDistanceKm } from "@/lib/geo/distanceCalc";
 import { formatTimeWib } from "@/lib/geo/hazardMath";
 import type { MagmaHazardRecord, MemberHazardDistance } from "@/types/cuak";
@@ -36,9 +37,11 @@ export function DistancePanel({
             <h2 className="text-sm font-bold text-navy">
               Jarak Warga ke Titik Referensi Bahaya
             </h2>
-            {isLocalReferenceFallback ? (
+            {isLocalReferenceFallback || selectedHazard ? (
               <span className="rounded-md border border-status-stale/30 bg-status-stale-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-status-stale">
-                Referensi Lokal (Non-Resmi)
+                {selectedHazard
+                  ? getScopedHazardAttribution(selectedHazard).badgeText
+                  : "MAGMA Belum Tersedia"}
               </span>
             ) : null}
           </div>
