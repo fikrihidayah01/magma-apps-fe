@@ -6,46 +6,27 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import {
-  dedupeBroadcastBatches,
-  filterBroadcastBatchesForOperator,
-} from "@/features/broadcast/broadcastEditorUtils";
-import {
-  INITIAL_OPERATIONAL_BROADCAST_BATCHES,
-  OPERATIONAL_FAMILY_CIRCLES,
-  OPERATIONAL_MAGMA_HAZARDS,
-  OPERATIONAL_MEMBERS,
-  OPERATIONAL_REGIONS,
-} from "@/lib/data/operatorDataset";
-import {
-  deriveFamilyStatus,
-  getUniqueMembers,
-  isMemberInScope,
-  matchesRegionFilter,
-} from "@/lib/geo/hazardMath";
+  mergeConsoleBroadcastBatches,
+  useOperatorConsoleData,
+} from "@/features/console/useOperatorConsoleData";
 import type {
   BroadcastBatchRecord,
-  FamilyCircleRecord,
   FamilyMemberRecord,
   KabupatenOption,
   MagmaHazardRecord,
+  OperatorDashboardSnapshot,
+  OperatorDataSourceMode,
   OperatorSession,
   RegionFilterState,
-  SafetyStatus,
+  ScopedFamilyView,
 } from "@/types/cuak";
 
-export interface ScopedFamilyView {
-  circle: FamilyCircleRecord;
-  visibleMembers: FamilyMemberRecord[];
-  derivedStatus: SafetyStatus;
-  staleCount: number;
-  safeCount: number;
-  sosCount: number;
-  unconfirmedCount: number;
-}
+export type { ScopedFamilyView };
 
 interface ConsoleContextValue {
   operator: OperatorSession;
@@ -67,8 +48,18 @@ interface ConsoleContextValue {
   broadcastBatches: BroadcastBatchRecord[];
   addBroadcastBatch: (batch: BroadcastBatchRecord) => void;
   updateBroadcastBatch: (batch: BroadcastBatchRecord) => void;
-  replaceBroadcastBatches: (batches: BroadcastBatchRecord[]) => void;
   activeRegionLabel: string;
+  isLoading: boolean;
+  isRefreshing: boolean;
+  error: string | null;
+  isStale: boolean;
+  dataSource: OperatorDataSourceMode;
+  lastUpdatedAt: string | null;
+  refreshData: () => void;
+  dashboardSummary: OperatorDashboardSnapshot | null;
+  familiesCursor: string | null;
+  loadMoreFamilies: () => Promise<void>;
+  setMapViewport: (bbox: string | null, zoom?: number) => void;
 }
 
 const ConsoleContext = createContext<ConsoleContextValue | null>(null);
@@ -94,51 +85,76 @@ export function ConsoleProvider({
   operator: OperatorSession;
   children: ReactNode;
 }) {
-  const allowedRegions = useMemo(
-    () =>
-      OPERATIONAL_REGIONS.filter((region) =>
-        operator.allowedKabupatenIds.includes(region.id)
-      ),
-    [operator.allowedKabupatenIds]
+  const [rawFilter, setRawFilter] = useState<RegionFilterState>(() =>
+    createInitialFilter([])
   );
-
-  const [filter, setFilter] = useState<RegionFilterState>(() =>
-    createInitialFilter(allowedRegions)
-  );
+  const [hasCustomCenter, setHasCustomCenter] = useState<boolean>(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState<number>(0);
-  const [broadcastBatches, setBroadcastBatches] = useState<BroadcastBatchRecord[]>(
+  const [addedBatches, setAddedBatches] = useState<BroadcastBatchRecord[]>([]);
+  const [updatedBatchesById, setUpdatedBatchesById] = useState<
+    Record<string, BroadcastBatchRecord>
+  >({});
+
+  const lastTickTimeRef = useRef<number>(0);
+  const data = useOperatorConsoleData(operator, rawFilter, refreshTick, {
+    hasCustomCenter,
+  });
+  const filter = data.effectiveFilter;
+
+  const broadcastBatches = useMemo(
     () =>
-      filterBroadcastBatchesForOperator(
-        INITIAL_OPERATIONAL_BROADCAST_BATCHES,
-        operator
-      )
+      mergeConsoleBroadcastBatches(
+        data.dataSource,
+        addedBatches,
+        updatedBatchesById
+      ),
+    [data.dataSource, addedBatches, updatedBatchesById]
   );
 
   useEffect(() => {
+    lastTickTimeRef.current = Date.now();
     const initTimer = window.setTimeout(() => {
       setLastRefreshedAt(new Date().toISOString());
     }, 0);
 
+    const triggerPoll = () => {
+      lastTickTimeRef.current = Date.now();
+      setLastRefreshedAt(new Date().toISOString());
+      setRefreshTick((prev) => prev + 1);
+    };
+
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        setLastRefreshedAt(new Date().toISOString());
-        setRefreshTick((prev) => prev + 1);
+        triggerPoll();
       }
     }, AUTO_REFRESH_INTERVAL_MS);
 
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastTickTimeRef.current >= AUTO_REFRESH_INTERVAL_MS
+      ) {
+        triggerPoll();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       window.clearTimeout(initTimer);
       window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, []);
 
   const setKabupatenId = useCallback(
     (kabupatenId: string) => {
       const targetRegion =
-        allowedRegions.find((r) => r.id === kabupatenId) ?? allowedRegions[0];
+        data.allowedRegions.find((r) => r.id === kabupatenId) ??
+        data.allowedRegions[0];
 
-      setFilter((prev) => ({
+      setHasCustomCenter(kabupatenId !== "all");
+      setRawFilter((prev) => ({
         ...prev,
         kabupatenId,
         kecamatanId: "all",
@@ -146,14 +162,21 @@ export function ConsoleProvider({
         radiusCenterLng: targetRegion?.centerLng ?? prev.radiusCenterLng,
       }));
     },
-    [allowedRegions]
+    [data.allowedRegions]
   );
 
   const setKecamatanId = useCallback(
     (kecamatanId: string) => {
-      setFilter((prev) => {
-        const currentKab = allowedRegions.find((r) => r.id === prev.kabupatenId);
-        const targetKec = currentKab?.kecamatan.find((k) => k.id === kecamatanId);
+      setHasCustomCenter(true);
+      setRawFilter((prev) => {
+        const currentKab = data.allowedRegions.find(
+          (r) => r.id === prev.kabupatenId
+        );
+        const targetKec =
+          currentKab?.kecamatan.find((k) => k.id === kecamatanId) ??
+          data.allowedRegions
+            .flatMap((r) => r.kecamatan)
+            .find((k) => k.id === kecamatanId);
         return {
           ...prev,
           kecamatanId,
@@ -162,204 +185,121 @@ export function ConsoleProvider({
         };
       });
     },
-    [allowedRegions]
+    [data.allowedRegions]
   );
 
-  const updateRadiusFilter = useCallback((partial: Partial<RegionFilterState>) => {
-    setFilter((prev) => ({ ...prev, ...partial }));
-  }, []);
+  const updateRadiusFilter = useCallback(
+    (partial: Partial<RegionFilterState>) => {
+      if (
+        partial.radiusCenterLat !== undefined ||
+        partial.radiusCenterLng !== undefined
+      ) {
+        setHasCustomCenter(true);
+      }
+      setRawFilter((prev) => ({ ...prev, ...partial }));
+    },
+    []
+  );
 
   const resetRegionFilter = useCallback(() => {
-    setFilter(createInitialFilter(allowedRegions));
-  }, [allowedRegions]);
+    setHasCustomCenter(false);
+    setRawFilter(createInitialFilter(data.allowedRegions));
+  }, [data.allowedRegions]);
 
   const refreshNow = useCallback(() => {
+    lastTickTimeRef.current = Date.now();
     setLastRefreshedAt(new Date().toISOString());
     setRefreshTick((prev) => prev + 1);
   }, []);
 
   const addBroadcastBatch = useCallback((batch: BroadcastBatchRecord) => {
-    setBroadcastBatches((prev) => [
+    setAddedBatches((prev) => [
       batch,
       ...prev.filter((item) => item.id !== batch.id),
     ]);
+    setUpdatedBatchesById((prev) => {
+      if (!(batch.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[batch.id];
+      return next;
+    });
   }, []);
 
   const updateBroadcastBatch = useCallback((updated: BroadcastBatchRecord) => {
-    setBroadcastBatches((prev) =>
-      prev.map((item) => (item.id === updated.id ? updated : item))
+    setAddedBatches((prev) =>
+      prev.some((item) => item.id === updated.id)
+        ? prev.map((item) => (item.id === updated.id ? updated : item))
+        : prev
     );
+    setUpdatedBatchesById((prev) => ({ ...prev, [updated.id]: updated }));
   }, []);
-
-  const replaceBroadcastBatches = useCallback(
-    (batches: BroadcastBatchRecord[]) => {
-      setBroadcastBatches(
-        filterBroadcastBatchesForOperator(
-          dedupeBroadcastBatches(batches),
-          operator
-        )
-      );
-    },
-    [operator]
-  );
-
-  const scopedMembers = useMemo(
-    () =>
-      OPERATIONAL_MEMBERS.filter((m) =>
-        isMemberInScope(m, operator.allowedKabupatenIds)
-      ),
-    [operator.allowedKabupatenIds]
-  );
-
-  const filteredMembers = useMemo(
-    () =>
-      scopedMembers.filter((m) =>
-        matchesRegionFilter(m, filter, operator.allowedKabupatenIds)
-      ),
-    [scopedMembers, filter, operator.allowedKabupatenIds]
-  );
-
-  const uniqueFilteredMembers = useMemo(
-    () => getUniqueMembers(filteredMembers),
-    [filteredMembers]
-  );
-
-  const scopedFamilies = useMemo(() => {
-    return OPERATIONAL_FAMILY_CIRCLES.map((circle) => {
-      const members = circle.memberIds
-        .map((id) => OPERATIONAL_MEMBERS.find((m) => m.id === id))
-        .filter((m): m is FamilyMemberRecord => Boolean(m))
-        .filter((m) => isMemberInScope(m, operator.allowedKabupatenIds));
-
-      if (members.length === 0) return null;
-
-      const hiddenCount = circle.memberIds.length - members.length;
-      const hasOutOfScope = circle.hasOutOfScopeMembers || hiddenCount > 0;
-      const derivedStatus = deriveFamilyStatus(members, hasOutOfScope);
-
-      return {
-        circle: {
-          ...circle,
-          hasOutOfScopeMembers: hasOutOfScope,
-          outOfScopeCount: Math.max(circle.outOfScopeCount, hiddenCount),
-        },
-        visibleMembers: members,
-        derivedStatus,
-        staleCount: members.filter((m) => m.location.freshness !== "current").length,
-        safeCount: members.filter((m) => m.safetyStatus === "safe").length,
-        sosCount: members.filter((m) => m.safetyStatus === "sos").length,
-        unconfirmedCount: members.filter((m) => m.safetyStatus === "unconfirmed")
-          .length,
-      } satisfies ScopedFamilyView;
-    }).filter((entry): entry is ScopedFamilyView => Boolean(entry));
-  }, [operator.allowedKabupatenIds]);
-
-  const filteredFamilies = useMemo(() => {
-    return scopedFamilies
-      .map((entry) => {
-        const matchingMembers = entry.visibleMembers.filter((m) =>
-          matchesRegionFilter(m, filter, operator.allowedKabupatenIds)
-        );
-        if (matchingMembers.length === 0) return null;
-
-        const hasPartialOutsideFilter =
-          matchingMembers.length < entry.visibleMembers.length ||
-          entry.circle.hasOutOfScopeMembers;
-
-        return {
-          ...entry,
-          visibleMembers: matchingMembers,
-          derivedStatus: deriveFamilyStatus(
-            matchingMembers,
-            hasPartialOutsideFilter
-          ),
-          staleCount: matchingMembers.filter(
-            (m) => m.location.freshness !== "current"
-          ).length,
-          safeCount: matchingMembers.filter((m) => m.safetyStatus === "safe")
-            .length,
-          sosCount: matchingMembers.filter((m) => m.safetyStatus === "sos").length,
-          unconfirmedCount: matchingMembers.filter(
-            (m) => m.safetyStatus === "unconfirmed"
-          ).length,
-        };
-      })
-      .filter((entry): entry is ScopedFamilyView => Boolean(entry));
-  }, [scopedFamilies, filter, operator.allowedKabupatenIds]);
-
-  const scopedHazards = useMemo(() => {
-    return OPERATIONAL_MAGMA_HAZARDS.filter((hazard) => {
-      if (!operator.allowedKabupatenIds.includes(hazard.kabupatenId)) {
-        return false;
-      }
-      if (
-        filter.kabupatenId !== "all" &&
-        hazard.kabupatenId !== filter.kabupatenId
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [operator.allowedKabupatenIds, filter.kabupatenId]);
 
   const activeRegionLabel = useMemo(() => {
     if (filter.kabupatenId === "all") {
-      return `Semua Wilayah Izin (${allowedRegions.map((r) => r.name).join(", ")})`;
+      if (data.allowedRegions.length === 0) {
+        return data.isLoading ? "Memuat wilayah izin..." : "Wilayah Izin";
+      }
+      return `Semua Wilayah Izin (${data.allowedRegions.map((r) => r.name).join(", ")})`;
     }
-    const kab = allowedRegions.find((r) => r.id === filter.kabupatenId);
+    const kab = data.allowedRegions.find((r) => r.id === filter.kabupatenId);
     if (!kab) return "Wilayah Izin";
     if (filter.kecamatanId === "all") {
       return `${kab.name} (Semua Kecamatan)`;
     }
     const kec = kab.kecamatan.find((k) => k.id === filter.kecamatanId);
     return `${kab.name}, ${kec?.name ?? "Kecamatan"}`;
-  }, [allowedRegions, filter.kabupatenId, filter.kecamatanId]);
+  }, [data.allowedRegions, data.isLoading, filter.kabupatenId, filter.kecamatanId]);
+
+  const effectiveLastUpdatedAt = data.lastUpdatedAt ?? lastRefreshedAt;
 
   const value = useMemo<ConsoleContextValue>(
     () => ({
       operator,
-      allowedRegions,
+      allowedRegions: data.allowedRegions,
       filter,
       setKabupatenId,
       setKecamatanId,
       updateRadiusFilter,
       resetRegionFilter,
-      lastRefreshedAt,
+      lastRefreshedAt: effectiveLastUpdatedAt,
       refreshTick,
       refreshNow,
-      scopedMembers,
-      filteredMembers,
-      uniqueFilteredMembers,
-      scopedFamilies,
-      filteredFamilies,
-      scopedHazards,
+      scopedMembers: data.scopedMembers,
+      filteredMembers: data.filteredMembers,
+      uniqueFilteredMembers: data.uniqueFilteredMembers,
+      scopedFamilies: data.scopedFamilies,
+      filteredFamilies: data.filteredFamilies,
+      scopedHazards: data.scopedHazards,
       broadcastBatches,
       addBroadcastBatch,
       updateBroadcastBatch,
-      replaceBroadcastBatches,
       activeRegionLabel,
+      isLoading: data.isLoading,
+      isRefreshing: data.isRefreshing,
+      error: data.error,
+      isStale: data.isStale,
+      dataSource: data.dataSource,
+      lastUpdatedAt: effectiveLastUpdatedAt,
+      refreshData: refreshNow,
+      dashboardSummary: data.dashboardSummary,
+      familiesCursor: data.familiesCursor,
+      loadMoreFamilies: data.loadMoreFamilies,
+      setMapViewport: data.setMapViewport,
     }),
     [
       operator,
-      allowedRegions,
+      data,
       filter,
       setKabupatenId,
       setKecamatanId,
       updateRadiusFilter,
       resetRegionFilter,
-      lastRefreshedAt,
+      effectiveLastUpdatedAt,
       refreshTick,
       refreshNow,
-      scopedMembers,
-      filteredMembers,
-      uniqueFilteredMembers,
-      scopedFamilies,
-      filteredFamilies,
-      scopedHazards,
       broadcastBatches,
       addBroadcastBatch,
       updateBroadcastBatch,
-      replaceBroadcastBatches,
       activeRegionLabel,
     ]
   );

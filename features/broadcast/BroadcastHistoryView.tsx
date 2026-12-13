@@ -1,30 +1,41 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AmbientGlassBackdrop } from "@/components/ui/AmbientGlassBackdrop";
-import { ArrowUpRightIcon, CloseXIcon, RefreshSpinIcon, SosBeaconIcon } from "@/components/ui/Icons";
+import {
+  ArrowUpRightIcon,
+  RefreshSpinIcon,
+  SosBeaconIcon,
+} from "@/components/ui/Icons";
 import { Select } from "@/components/ui/Select";
 import { EmptyPanel } from "@/components/ui/StateViews";
+import { isUuidString } from "@/features/broadcast/broadcastBackendUtils";
 import {
-  dedupeBroadcastBatches,
   getFailedRecipientIds,
+  reconcileBroadcastBatches,
 } from "@/features/broadcast/broadcastEditorUtils";
 import { BroadcastBatchCard } from "@/features/broadcast/components/BroadcastBatchCard";
+import { BroadcastResendModal } from "@/features/broadcast/components/BroadcastResendModal";
 import {
-  listBroadcastBatches,
+  listBroadcastBatchesWithMeta,
   pollBatchStatus,
   resendFailedRecipients,
   toBroadcastServiceError,
 } from "@/features/broadcast/services/broadcastAiService";
 import { useConsole } from "@/features/console/ConsoleContext";
+import type { BackendBroadcastBatch } from "@/lib/api/broadcastBackendSchemas";
 import type { BroadcastBatchRecord } from "@/types/cuak";
 
 const PAGE_SIZE = 4;
 
 export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean }) {
-  const { broadcastBatches, updateBroadcastBatch, replaceBroadcastBatches } =
+  const { dataSource, broadcastBatches, addBroadcastBatch, updateBroadcastBatch } =
     useConsole();
+  const [backendMode, setBackendMode] = useState(dataSource === "live");
+  const [backendStatusById, setBackendStatusById] = useState<
+    Record<string, BackendBroadcastBatch["status"]>
+  >({});
   const [statusFilter, setStatusFilter] = useState<"all" | "has_failed" | "clean">(
     "all"
   );
@@ -44,11 +55,25 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
   const [resending, setResending] = useState(false);
   const [resendError, setResendError] = useState<string | null>(null);
 
+  const batchesRef = useRef(broadcastBatches);
+  useEffect(() => {
+    batchesRef.current = broadcastBatches;
+  }, [broadcastBatches]);
+
   const applyServerBatches = useCallback(
     (serverBatches: BroadcastBatchRecord[]) => {
-      replaceBroadcastBatches(dedupeBroadcastBatches(serverBatches));
+      const { toUpdate, toAdd } = reconcileBroadcastBatches(
+        batchesRef.current,
+        serverBatches
+      );
+      for (const batch of toUpdate) {
+        updateBroadcastBatch(batch);
+      }
+      for (const batch of [...toAdd].reverse()) {
+        addBroadcastBatch(batch);
+      }
     },
-    [replaceBroadcastBatches]
+    [addBroadcastBatch, updateBroadcastBatch]
   );
 
   const syncFromServer = useCallback(async () => {
@@ -56,8 +81,9 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
     setSyncError(null);
 
     try {
-      const serverBatches = await listBroadcastBatches();
-      applyServerBatches(serverBatches);
+      const res = await listBroadcastBatchesWithMeta();
+      setBackendMode(res.backendMode);
+      applyServerBatches(res.batches);
     } catch (error: unknown) {
       const normalized = toBroadcastServiceError(
         error,
@@ -76,9 +102,10 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
       setSyncingList(true);
       setSyncError(null);
       try {
-        const serverBatches = await listBroadcastBatches();
+        const res = await listBroadcastBatchesWithMeta();
         if (cancelled) return;
-        applyServerBatches(serverBatches);
+        setBackendMode(res.backendMode);
+        applyServerBatches(res.batches);
       } catch (error: unknown) {
         if (cancelled) return;
         const normalized = toBroadcastServiceError(
@@ -109,13 +136,20 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [resending]);
 
+  const effectiveBackendMode = backendMode || dataSource === "live";
+
+  const visibleBatches = useMemo(() => {
+    if (!effectiveBackendMode) return broadcastBatches;
+    return broadcastBatches.filter((batch) => !batch.id.startsWith("BATCH-SIM-"));
+  }, [broadcastBatches, effectiveBackendMode]);
+
   const filteredBatches = useMemo(() => {
-    return broadcastBatches.filter((batch) => {
+    return visibleBatches.filter((batch) => {
       if (statusFilter === "has_failed") return batch.summary.failed > 0;
       if (statusFilter === "clean") return batch.summary.failed === 0;
       return true;
     });
-  }, [broadcastBatches, statusFilter]);
+  }, [visibleBatches, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredBatches.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -132,13 +166,17 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
     try {
       const response = await pollBatchStatus(batchId);
       updateBroadcastBatch(response.batch);
+      if (response.backendBatch) {
+        const nextStatus = response.backendBatch.status;
+        setBackendStatusById((prev) => ({ ...prev, [batchId]: nextStatus }));
+      }
       if (response.pollError) {
         setPollErrors((prev) => ({ ...prev, [batchId]: response.pollError ?? null }));
       }
     } catch (error: unknown) {
       const normalized = toBroadcastServiceError(
         error,
-        "Gagal memeriksa status gateway httpSMS."
+        "Gagal memeriksa status terbaru dari gateway."
       );
       setPollErrors((prev) => ({ ...prev, [batchId]: normalized.message }));
     } finally {
@@ -190,7 +228,7 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
             Riwayat &amp; Status Pengiriman Broadcast
           </HeadingTag>
           <p className="mt-1 text-sm text-muted">
-            Log audit setiap batch SMS dan status gateway httpSMS. Pengiriman ulang hanya diizinkan untuk penerima berstatus gagal definitif setelah konfirmasi operator.
+            Log audit setiap batch SMS dan status gateway. Pengiriman ulang hanya diizinkan pada mode gateway lokal untuk penerima gagal definitif.
           </p>
         </div>
 
@@ -245,7 +283,7 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
             id={filterSelectId}
             value={statusFilter}
             options={[
-              { value: "all", label: `Semua Batch (${broadcastBatches.length})` },
+              { value: "all", label: `Semua Batch (${visibleBatches.length})` },
               { value: "has_failed", label: "Memiliki Penerima Gagal" },
               { value: "clean", label: "Tanpa Kegagalan" },
             ]}
@@ -276,6 +314,8 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
               expanded={expandedBatchId === batch.id}
               polling={Boolean(pollingBatchIds[batch.id])}
               pollError={pollErrors[batch.id]}
+              isBackendBatch={isUuidString(batch.id)}
+              backendStatus={backendStatusById[batch.id]}
               onToggleExpand={() =>
                 setExpandedBatchId((prev) => (prev === batch.id ? null : batch.id))
               }
@@ -313,72 +353,13 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
         </div>
       )}
 
-      {resendTargetBatch ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-obsidian/45 p-4 backdrop-blur-xs">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="resend-modal-title"
-            className="cuak-glass-panel w-full max-w-md rounded-2xl p-6"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <h2
-                id="resend-modal-title"
-                className="text-base font-bold text-navy"
-              >
-                Konfirmasi Kirim Ulang Penerima Gagal
-              </h2>
-              <button
-                type="button"
-                disabled={resending}
-                aria-label="Tutup dialog"
-                onClick={() => setResendTargetBatch(null)}
-                className="cuak-liquid-btn inline-flex h-10 w-10 items-center justify-center text-ink hover:text-navy disabled:opacity-50"
-              >
-                <CloseXIcon />
-              </button>
-            </div>
-
-            <p className="cuak-glass-inset mt-3 rounded-xl p-3 text-sm text-ink">
-              Hanya <strong>{resendTargetBatch.summary.failed}</strong> penerima berstatus{" "}
-              <strong>Failed</strong> pada batch{" "}
-              <span className="font-mono font-semibold">
-                {resendTargetBatch.id}
-              </span>{" "}
-              yang akan dikirim ulang. Penerima yang sudah Delivered, Sent, atau Accepted tidak dikirim ganda.
-            </p>
-
-            {resendError ? (
-              <div
-                role="alert"
-                className="cuak-liquid-glass-sub cuak-glass-tone-critical mt-3 flex items-start gap-2 p-3 text-xs text-status-sos"
-              >
-                <SosBeaconIcon className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{resendError}</span>
-              </div>
-            ) : null}
-
-            <div className="mt-5 flex justify-end gap-3">
-              <button
-                type="button"
-                disabled={resending}
-                onClick={() => setResendTargetBatch(null)}
-                className="cuak-liquid-btn min-h-11 px-4 text-sm font-semibold text-navy hover:text-primary-strong disabled:opacity-50"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={resending}
-                onClick={handleConfirmResendFailed}
-                className="cuak-liquid-btn-sos min-h-11 px-4 text-sm font-bold text-status-sos disabled:opacity-60"
-              >
-                {resending ? "Mengirim Ulang..." : "Kirim Ulang Gagal Saja"}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <BroadcastResendModal
+        batch={resendTargetBatch}
+        resending={resending}
+        resendError={resendError}
+        onClose={() => setResendTargetBatch(null)}
+        onConfirmResend={handleConfirmResendFailed}
+      />
     </div>
   );
 }

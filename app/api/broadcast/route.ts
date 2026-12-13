@@ -3,8 +3,8 @@ import {
   handlePostBroadcast,
 } from "@/lib/api/broadcastRouteHandlers";
 
-export async function GET() {
-  return handleGetBroadcast();
+export async function GET(request: Request) {
+  return handleGetBroadcast(request);
 }
 
 export async function POST(request: Request) {

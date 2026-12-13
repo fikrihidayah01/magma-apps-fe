@@ -2,12 +2,12 @@
 
 import { useEffect } from "react";
 import { CloseXIcon, SosBeaconIcon } from "@/components/ui/Icons";
-import { FreshnessBadge } from "@/components/ui/StatusBadges";
-import {
-  buildBroadcastPreviewMessage,
-  getTargetSummaryRows,
-  type TargetAnalysisResult,
-} from "@/features/broadcast/broadcastEditorUtils";
+import { buildBroadcastPreviewMessage } from "@/features/broadcast/broadcastEditorUtils";
+import { BroadcastTargetPreviewSection } from "@/features/broadcast/components/BroadcastTargetPreviewSection";
+import type { BackendBroadcastPreview } from "@/lib/api/broadcastBackendSchemas";
+import { formatTimeWib } from "@/lib/geo/hazardMath";
+
+export { BroadcastTargetPreviewSection };
 
 interface BroadcastConfirmModalProps {
   open: boolean;
@@ -19,6 +19,9 @@ interface BroadcastConfirmModalProps {
   aiDraftConfirmed: boolean;
   submitting: boolean;
   submitError: string | null;
+  backendMode?: boolean;
+  bePreview?: BackendBroadcastPreview | null;
+  bePreviewExpired?: boolean;
   onChangeAiDraftConfirmed: (checked: boolean) => void;
   onClose: () => void;
   onConfirmSend: () => void;
@@ -34,6 +37,9 @@ export function BroadcastConfirmModal({
   aiDraftConfirmed,
   submitting,
   submitError,
+  backendMode = false,
+  bePreview = null,
+  bePreviewExpired = false,
   onChangeAiDraftConfirmed,
   onClose,
   onConfirmSend,
@@ -52,8 +58,19 @@ export function BroadcastConfirmModal({
   if (!open) return null;
 
   const trimmed = messageBody.trim();
-  const previewText = buildBroadcastPreviewMessage(trimmed);
-  const confirmDisabled = submitting || (isAiDraft && !aiDraftConfirmed);
+  const displayTargetCount =
+    backendMode && bePreview ? bePreview.unique_numbers : targetCount;
+  const previewText =
+    backendMode && bePreview
+      ? bePreview.message
+      : buildBroadcastPreviewMessage(trimmed);
+  const displaySegments =
+    backendMode && bePreview ? bePreview.segments_per_sms : segments;
+  const confirmDisabled =
+    submitting ||
+    (isAiDraft && !aiDraftConfirmed) ||
+    (backendMode &&
+      (bePreviewExpired || !bePreview || bePreview.unique_numbers === 0));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-obsidian/45 p-4 backdrop-blur-xs">
@@ -88,15 +105,27 @@ export function BroadcastConfirmModal({
           <div className="flex justify-between gap-2">
             <dt className="text-muted">Total Penerima Valid Unik:</dt>
             <dd className="font-mono font-bold text-primary-strong">
-              {targetCount} nomor (1 SMS/nomor)
+              {displayTargetCount} nomor (1 SMS/nomor)
             </dd>
           </div>
           <div className="flex justify-between gap-2">
             <dt className="text-muted">Estimasi Segmen:</dt>
             <dd className="font-mono text-ink">
-              {segments} segmen ({trimmed.length} karakter)
+              {displaySegments} segmen (
+              {backendMode && bePreview
+                ? `${bePreview.encoding}, ${bePreview.message.length} karakter`
+                : `${trimmed.length} karakter`}
+              )
             </dd>
           </div>
+          {backendMode && bePreview ? (
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted">Preview Berlaku Hingga:</dt>
+              <dd className="font-mono font-semibold text-navy">
+                {formatTimeWib(bePreview.expires_at)}
+              </dd>
+            </div>
+          ) : null}
           <div className="flex justify-between gap-2">
             <dt className="text-muted">Asal Draft:</dt>
             <dd className="font-semibold text-navy">
@@ -107,7 +136,7 @@ export function BroadcastConfirmModal({
 
         <div className="cuak-glass-inset mt-4 rounded-xl p-3.5">
           <p className="text-[11px] font-semibold text-muted">
-            Pratinjau Isi SMS:
+            Pratinjau Isi SMS Final:
           </p>
           <p className="mt-1 text-sm text-navy">{previewText}</p>
         </div>
@@ -124,6 +153,18 @@ export function BroadcastConfirmModal({
               Saya telah memeriksa isi draft AI, sumber informasi, dan mengesahkan instruksi sebelum pengiriman.
             </span>
           </label>
+        ) : null}
+
+        {backendMode && bePreviewExpired ? (
+          <div
+            role="alert"
+            className="cuak-liquid-glass-sub cuak-glass-tone-warn mt-3 flex items-start gap-2 p-3 text-xs font-semibold text-status-warn"
+          >
+            <SosBeaconIcon className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Preview target sudah kedaluwarsa (batas 5 menit). Tutup modal ini dan buat preview baru sebelum mengirim.
+            </span>
+          </div>
         ) : null}
 
         {submitError ? (
@@ -158,89 +199,5 @@ export function BroadcastConfirmModal({
         </div>
       </div>
     </div>
-  );
-}
-
-interface BroadcastTargetPreviewSectionProps {
-  targetAnalysis: TargetAnalysisResult;
-  includeStaleGps: boolean;
-  onToggleIncludeStaleGps: (checked: boolean) => void;
-}
-
-export function BroadcastTargetPreviewSection({
-  targetAnalysis,
-  includeStaleGps,
-  onToggleIncludeStaleGps,
-}: BroadcastTargetPreviewSectionProps) {
-  const summaryRows = getTargetSummaryRows(targetAnalysis);
-
-  return (
-    <section className="cuak-liquid-glass space-y-4 p-5 lg:col-span-2">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-bold text-navy">1. Preview Target GPS</h2>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <div className="cuak-liquid-glass-sub p-3">
-          <p className="text-xs text-muted">Pengguna Unik Wilayah</p>
-          <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-navy">
-            {targetAnalysis.totalAreaUsers}
-          </p>
-        </div>
-        <div className="cuak-liquid-glass-sub cuak-glass-tone-high p-3">
-          <p className="text-xs font-semibold text-primary-strong">Nomor Valid Unik</p>
-          <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-primary-strong">
-            {targetAnalysis.validUniqueTargets.length}
-          </p>
-        </div>
-      </div>
-
-      <dl className="cuak-glass-inset space-y-2 rounded-xl p-3 text-xs">
-        {summaryRows.map((row) => (
-          <div key={row.label} className="flex justify-between gap-2">
-            <dt className="text-muted">{row.label}</dt>
-            <dd className={`font-mono font-semibold ${row.valueClass}`}>{row.value}</dd>
-          </div>
-        ))}
-      </dl>
-
-      <label className="cuak-liquid-glass-sub flex min-h-11 cursor-pointer items-start gap-2.5 p-3 text-xs text-ink">
-        <input
-          type="checkbox"
-          checked={includeStaleGps}
-          onChange={(e) => onToggleIncludeStaleGps(e.target.checked)}
-          className="mt-0.5 h-4 w-4 accent-primary-strong"
-        />
-        <span>
-          <strong>Sertakan kelompok GPS basi</strong> (default tidak disertakan karena pengguna mungkin sudah berpindah dari lokasi tersebut).
-        </span>
-      </label>
-
-      <div>
-        <p className="text-xs font-semibold text-navy">
-          Daftar Penerima Tersamarkan ({targetAnalysis.validUniqueTargets.length})
-        </p>
-        {targetAnalysis.validUniqueTargets.length === 0 ? (
-          <p className="cuak-glass-inset mt-2 rounded-xl p-3 text-xs text-muted">
-            Tidak ada penerima valid untuk kriteria filter saat ini. Ubah filter wilayah atau aktifkan opsi GPS basi bila diperlukan.
-          </p>
-        ) : (
-          <ul className="cuak-scroll mt-2 max-h-60 space-y-2 overflow-y-auto pr-1">
-            {targetAnalysis.validUniqueTargets.map((member) => (
-              <li
-                key={member.userId}
-                className="cuak-liquid-glass-sub flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-              >
-                <div>
-                  <p className="font-semibold text-navy">{member.displayName}</p>
-                  <p className="font-mono text-muted">{member.maskedPhone}</p>
-                </div>
-                <FreshnessBadge freshness={member.location.freshness} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </section>
   );
 }

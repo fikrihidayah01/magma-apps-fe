@@ -1,15 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftIcon, ArrowUpRightIcon } from "@/components/ui/Icons";
-import { EmptyPanel } from "@/components/ui/StateViews";
+import { EmptyPanel, ErrorPanel, LoadingPanel } from "@/components/ui/StateViews";
 import {
   FreshnessBadge,
   GeoRiskBadge,
   SafetyStatusBadge,
 } from "@/components/ui/StatusBadges";
-import { useConsole } from "@/features/console/ConsoleContext";
+import { useConsole, type ScopedFamilyView } from "@/features/console/ConsoleContext";
+import {
+  enrichMemberRegions,
+  fetchOperatorFamilyDetail,
+  toScopedFamilyView,
+} from "@/features/families/services/operatorFamiliesService";
+import {
+  extractOperatorApiError,
+  isOperatorRequestAborted,
+} from "@/features/monitoring/services/operatorMonitoringService";
 import {
   calculateMemberHazardDistances,
   formatDistanceKm,
@@ -24,9 +33,113 @@ const MEMBER_CARD_TONE = {
 } as const;
 
 export function FamilyDetailView({ familyId }: { familyId: string }) {
-  const { scopedFamilies, scopedHazards } = useConsole();
+  const {
+    dataSource,
+    filter,
+    refreshTick,
+    allowedRegions,
+    scopedFamilies,
+    scopedHazards,
+  } = useConsole();
 
-  const familyView = scopedFamilies.find((item) => item.circle.id === familyId);
+  const [liveFamily, setLiveFamily] = useState<ScopedFamilyView | null>(null);
+  const [liveLoading, setLiveLoading] = useState<boolean>(
+    dataSource === "live"
+  );
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveNotFound, setLiveNotFound] = useState<boolean>(false);
+  const [liveIsStale, setLiveIsStale] = useState<boolean>(false);
+  const [reloadSeq, setReloadSeq] = useState<number>(0);
+  const hasLoadedDetailRef = useRef<boolean>(false);
+  const allowedRegionsRef = useRef(allowedRegions);
+
+  useEffect(() => {
+    allowedRegionsRef.current = allowedRegions;
+  }, [allowedRegions]);
+
+  const filterKabupatenId = filter.kabupatenId;
+  const filterKecamatanId = filter.kecamatanId;
+  const filterUseRadius = filter.useRadiusFilter;
+  const filterRadiusKm = filterUseRadius ? filter.radiusKm : 8;
+  const filterRadiusLat = filterUseRadius ? filter.radiusCenterLat : -8.133;
+  const filterRadiusLng = filterUseRadius ? filter.radiusCenterLng : 112.978;
+
+  const activeDetailFilter = useMemo(
+    () => ({
+      kabupatenId: filterKabupatenId,
+      kecamatanId: filterKecamatanId,
+      useRadiusFilter: filterUseRadius,
+      radiusKm: filterRadiusKm,
+      radiusCenterLat: filterRadiusLat,
+      radiusCenterLng: filterRadiusLng,
+    }),
+    [filterKabupatenId, filterKecamatanId, filterUseRadius, filterRadiusKm, filterRadiusLat, filterRadiusLng]
+  );
+
+  const triggerReload = useCallback(() => {
+    setReloadSeq((prev) => prev + 1);
+  }, []);
+
+  useEffect(() => {
+    hasLoadedDetailRef.current = false;
+  }, [familyId]);
+
+  useEffect(() => {
+    if (dataSource !== "live") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    const loadDetail = async () => {
+      await Promise.resolve();
+      if (signal.aborted) return;
+      setLiveLoading(true);
+      setLiveNotFound(false);
+
+      try {
+        const detail = await fetchOperatorFamilyDetail(
+          familyId,
+          activeDetailFilter,
+          signal,
+          allowedRegionsRef.current
+        );
+        if (signal.aborted) return;
+        hasLoadedDetailRef.current = true;
+        setLiveFamily(toScopedFamilyView(detail.family, detail.members, { breakdownCountsKnown: true }));
+        setLiveError(null);
+        setLiveIsStale(false);
+        setLiveNotFound(false);
+      } catch (err: unknown) {
+        if (signal.aborted || isOperatorRequestAborted(err)) return;
+        const apiError = extractOperatorApiError(err, "Gagal memuat detail Family Circle.");
+        if (apiError.status === 404 || apiError.status === 403 || apiError.status === 422) {
+          hasLoadedDetailRef.current = false;
+          setLiveFamily(null);
+          setLiveNotFound(true);
+          setLiveError(apiError.message);
+          setLiveIsStale(false);
+        } else {
+          setLiveError(apiError.message);
+          setLiveIsStale(hasLoadedDetailRef.current);
+        }
+      } finally {
+        if (!signal.aborted) setLiveLoading(false);
+      }
+    };
+
+    void loadDetail();
+    return () => controller.abort();
+  }, [dataSource, familyId, activeDetailFilter, refreshTick, reloadSeq]);
+
+  const familyView = useMemo(() => {
+    if (dataSource !== "live") {
+      return scopedFamilies.find((item) => item.circle.id === familyId);
+    }
+    if (!liveFamily || liveFamily.circle.id !== familyId) return undefined;
+    return {
+      ...liveFamily,
+      visibleMembers: enrichMemberRegions(liveFamily.visibleMembers, allowedRegions),
+    };
+  }, [dataSource, liveFamily, scopedFamilies, familyId, allowedRegions]);
 
   const distanceByMemberId = useMemo(() => {
     if (!familyView) return new Map<string, MemberHazardDistance>();
@@ -36,6 +149,34 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
     );
     return new Map(rows.map((row) => [row.memberId, row]));
   }, [familyView, scopedHazards]);
+
+  if (dataSource === "live" && liveLoading && !familyView) {
+    return (
+      <div className="relative space-y-4">
+        <LoadingPanel label="Memuat detail anggota Family Circle..." />
+      </div>
+    );
+  }
+
+  if (dataSource === "live" && liveError && !liveNotFound && !familyView) {
+    return (
+      <div className="relative space-y-4">
+        <ErrorPanel
+          title="Gagal memuat detail Family Circle"
+          message={liveError}
+          onRetry={triggerReload}
+        />
+        <div className="flex justify-center">
+          <Link
+            href="/families"
+            className="cuak-liquid-btn inline-flex min-h-11 items-center justify-center px-5 py-2 text-sm font-semibold text-navy hover:text-primary-strong"
+          >
+            Kembali ke Daftar Family Circle
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (!familyView) {
     return (
@@ -114,10 +255,32 @@ export function FamilyDetailView({ familyId }: { familyId: string }) {
         </Link>
       </section>
 
+      {dataSource === "live" && liveIsStale && liveError ? (
+        <div
+          role="status"
+          className="cuak-liquid-glass cuak-glass-tone-warn flex flex-col gap-2 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="text-ink">
+            <strong className="text-status-warn">Data terakhir:</strong>{" "}
+            {liveError}
+          </p>
+          <button
+            type="button"
+            disabled={liveLoading}
+            onClick={triggerReload}
+            className="cuak-liquid-btn inline-flex min-h-10 shrink-0 items-center px-3.5 text-xs font-semibold text-navy"
+          >
+            Muat Ulang
+          </button>
+        </div>
+      ) : null}
+
       {circle.hasOutOfScopeMembers ? (
         <div className="cuak-liquid-glass cuak-glass-tone-warn p-4 text-xs text-status-warn">
           <p className="font-bold">
-            {circle.outOfScopeCount} anggota berada di luar wilayah izin operator
+            {dataSource === "live"
+              ? "Sebagian anggota berada di luar wilayah izin operator"
+              : `${circle.outOfScopeCount} anggota berada di luar wilayah izin operator`}
           </p>
           <p className="mt-1 text-ink">
             Detail anggota di luar wilayah akses disembunyikan untuk privasi. Keluarga ini tidak dapat dinyatakan aman penuh tanpa cakupan lengkap.

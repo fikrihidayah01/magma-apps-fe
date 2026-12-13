@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { ArrowUpRightIcon } from "@/components/ui/Icons";
 import { RegionScopeControls } from "@/components/ui/RegionScopeControls";
 import { Select, type SelectOption } from "@/components/ui/Select";
-import { EmptyPanel } from "@/components/ui/StateViews";
+import { EmptyPanel, ErrorPanel, LoadingPanel } from "@/components/ui/StateViews";
 import { SafetyStatusBadge } from "@/components/ui/StatusBadges";
 import { useConsole } from "@/features/console/ConsoleContext";
 import {
@@ -34,6 +34,14 @@ export function FamiliesView({
     filteredFamilies,
     resetRegionFilter,
     activeRegionLabel,
+    isLoading,
+    isRefreshing,
+    error,
+    isStale,
+    dataSource,
+    refreshData,
+    familiesCursor,
+    loadMoreFamilies,
   } = useConsole();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -55,7 +63,7 @@ export function FamiliesView({
         }
 
         if (statusFilter === "stale") {
-          return entry.staleCount > 0;
+          return entry.breakdownCountsKnown !== false && entry.staleCount > 0;
         }
         if (statusFilter !== "all") {
           return entry.derivedStatus === statusFilter;
@@ -88,6 +96,14 @@ export function FamiliesView({
     (safePage - 1) * PAGE_SIZE,
     safePage * PAGE_SIZE
   );
+
+  const showInitialLoading =
+    dataSource === "live" && isLoading && filteredFamilies.length === 0;
+  const showInitialError =
+    dataSource === "live" &&
+    Boolean(error) &&
+    filteredFamilies.length === 0 &&
+    !isLoading;
 
   return (
     <div className="relative space-y-6">
@@ -163,131 +179,199 @@ export function FamiliesView({
         </div>
       </section>
 
-      {paginated.length === 0 ? (
-        <EmptyPanel
-          variant="glass"
-          title="Tidak ada Family Circle yang cocok"
-          description="Ubah kata kunci pencarian, status filter, atau reset filter wilayah global."
-          actionLabel="Reset Semua Filter"
-          onAction={() => {
-            setSearchQuery("");
-            setStatusFilter("all");
-            setCurrentPage(1);
-            resetRegionFilter();
-          }}
+      {showInitialLoading ? (
+        <LoadingPanel label="Memuat daftar Family Circle..." />
+      ) : showInitialError ? (
+        <ErrorPanel
+          title="Gagal memuat daftar Family Circle"
+          message={error ?? "Layanan backend gagal merespons."}
+          onRetry={refreshData}
         />
       ) : (
-        <section className="cuak-liquid-glass p-4 sm:p-5">
-          <div className={GLASS_TABLE_WRAPPER}>
-            <div className="overflow-x-auto">
-              <table className="min-w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className={GLASS_THEAD_ROW}>
-                    <th>Family Circle</th>
-                    <th>Status Keluarga</th>
-                    <th>Terpantau</th>
-                    <th className="text-status-sos">SOS</th>
-                    <th className="text-status-warn">Belum</th>
-                    <th className="text-status-safe">Aman</th>
-                    <th className="text-status-stale">GPS Basi</th>
-                    <th>Update Terakhir</th>
-                    <th className="text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className={GLASS_TBODY}>
-                  {paginated.map((entry) => {
-                    const isSos = entry.derivedStatus === "sos";
-                    return (
-                      <tr
-                        key={entry.circle.id}
-                        className={
-                          isSos
-                            ? "bg-status-sos-soft/45 transition hover:bg-status-sos-soft/65"
-                            : "transition hover:bg-white/55"
-                        }
-                      >
-                        <td>
-                          <p className="font-semibold text-navy">{entry.circle.name}</p>
-                          <p className="font-mono text-xs text-muted">
-                            {entry.circle.code} ({entry.circle.homeKecamatanName})
-                          </p>
-                          {entry.circle.hasOutOfScopeMembers ? (
-                            <p className="mt-1 text-[11px] font-semibold text-status-warn">
-                              Sebagian anggota di luar cakupan izin (tidak dapat dianggap aman penuh).
-                            </p>
-                          ) : null}
-                        </td>
-                        <td>
-                          <SafetyStatusBadge status={entry.derivedStatus} />
-                        </td>
-                        <td className="font-mono text-xs tabular-nums">
-                          {entry.visibleMembers.length} anggota
-                        </td>
-                        <td className="font-mono font-bold tabular-nums text-status-sos">
-                          {entry.sosCount}
-                        </td>
-                        <td className="font-mono font-semibold tabular-nums text-status-warn">
-                          {entry.unconfirmedCount}
-                        </td>
-                        <td className="font-mono font-semibold tabular-nums text-status-safe">
-                          {entry.safeCount}
-                        </td>
-                        <td className="font-mono tabular-nums text-status-stale">
-                          {entry.staleCount}
-                        </td>
-                        <td className="font-mono text-xs text-muted">
-                          {formatTimeWib(
-                            getLatestTimestamp(entry.circle, entry.visibleMembers)
-                          )}
-                        </td>
-                        <td className="text-right">
-                          <Link
-                            href={`/families/${entry.circle.id}`}
-                            className={`inline-flex min-h-10 items-center gap-1.5 px-3.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-navy ${
-                              isSos
-                                ? "cuak-liquid-btn-sos text-status-sos"
-                                : "cuak-liquid-btn text-navy hover:text-primary-strong"
-                            }`}
-                          >
-                            <span>Detail Anggota</span>
-                            <ArrowUpRightIcon className="h-3.5 w-3.5 shrink-0" />
-                          </Link>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+        <>
+          {isStale && error ? (
+            <div
+              role="status"
+              className="cuak-liquid-glass cuak-glass-tone-warn flex flex-col gap-2 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+            >
+              <p className="text-ink">
+                <strong className="text-status-warn">Data terakhir:</strong>{" "}
+                {error}
+              </p>
+              <button
+                type="button"
+                disabled={isRefreshing}
+                onClick={refreshData}
+                className="cuak-liquid-btn inline-flex min-h-10 shrink-0 items-center px-3.5 text-xs font-semibold text-navy"
+              >
+                {isRefreshing ? "Menyegarkan..." : "Muat Ulang"}
+              </button>
             </div>
-          </div>
+          ) : null}
 
-          {/* Pagination */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-navy/[0.08] pt-4 text-xs text-muted">
-            <span>
-              Halaman {safePage} dari {totalPages} ({sortedAndFiltered.length} Family Circle)
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={safePage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="cuak-liquid-btn inline-flex min-h-10 items-center px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
-              >
-                Sebelumnya
-              </button>
-              <button
-                type="button"
-                disabled={safePage >= totalPages}
-                onClick={() =>
-                  setCurrentPage((p) => Math.min(totalPages, p + 1))
-                }
-                className="cuak-liquid-btn inline-flex min-h-10 items-center px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
-              >
-                Berikutnya
-              </button>
+          {dataSource === "live" && statusFilter === "stale" ? (
+            <div
+              role="status"
+              className="cuak-liquid-glass p-3.5 text-xs text-muted"
+            >
+              Ringkasan daftar server tidak menyertakan rincian GPS basi per keluarga. Buka detail Family Circle atau lihat kolom GPS Basi pada Dasbor per kecamatan.
             </div>
-          </div>
-        </section>
+          ) : null}
+
+          {paginated.length === 0 ? (
+            <div className="space-y-3">
+              <EmptyPanel
+                variant="glass"
+                title="Tidak ada Family Circle yang cocok"
+                description="Ubah kata kunci pencarian, status filter, atau reset filter wilayah global."
+                actionLabel="Reset Semua Filter"
+                onAction={() => {
+                  setSearchQuery("");
+                  setStatusFilter("all");
+                  setCurrentPage(1);
+                  resetRegionFilter();
+                }}
+              />
+              {dataSource === "live" && familiesCursor !== null ? (
+                <div className="cuak-liquid-glass flex flex-wrap items-center justify-between gap-3 p-4 text-xs text-muted">
+                  <span>
+                    Masih ada Family Circle lain di server yang belum dimuat pada halaman ini.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isRefreshing}
+                    onClick={() => void loadMoreFamilies()}
+                    className="cuak-liquid-btn inline-flex min-h-10 items-center px-4 font-semibold text-primary-strong disabled:opacity-45"
+                  >
+                    {isRefreshing ? "Memuat..." : "Muat Halaman Berikutnya"}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <section className="cuak-liquid-glass p-4 sm:p-5">
+              <div className={GLASS_TABLE_WRAPPER}>
+                <div className="overflow-x-auto">
+                  <table className="min-w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className={GLASS_THEAD_ROW}>
+                        <th>Family Circle</th>
+                        <th>Status Keluarga</th>
+                        <th>Terpantau</th>
+                        <th className="text-status-sos">SOS</th>
+                        <th className="text-status-warn">Belum</th>
+                        <th className="text-status-safe">Aman</th>
+                        <th className="text-status-stale">GPS Basi</th>
+                        <th>Update Terakhir</th>
+                        <th className="text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className={GLASS_TBODY}>
+                      {paginated.map((entry) => {
+                        const isSos = entry.derivedStatus === "sos";
+                        const unknownCounts = entry.breakdownCountsKnown === false;
+                        return (
+                          <tr
+                            key={entry.circle.id}
+                            className={
+                              isSos
+                                ? "bg-status-sos-soft/45 transition hover:bg-status-sos-soft/65"
+                                : "transition hover:bg-white/55"
+                            }
+                          >
+                            <td>
+                              <p className="font-semibold text-navy">{entry.circle.name}</p>
+                              <p className="font-mono text-xs text-muted">
+                                {entry.circle.code} ({entry.circle.homeKecamatanName})
+                              </p>
+                              {entry.circle.hasOutOfScopeMembers ? (
+                                <p className="mt-1 text-[11px] font-semibold text-status-warn">
+                                  Sebagian anggota di luar cakupan izin (tidak dapat dianggap aman penuh).
+                                </p>
+                              ) : null}
+                            </td>
+                            <td>
+                              <SafetyStatusBadge status={entry.derivedStatus} />
+                            </td>
+                            <td className="font-mono text-xs tabular-nums">
+                              {entry.visibleMemberCount ?? entry.visibleMembers.length} anggota
+                            </td>
+                            <td className="font-mono font-bold tabular-nums text-status-sos">
+                              {unknownCounts ? "-" : entry.sosCount}
+                            </td>
+                            <td className="font-mono font-semibold tabular-nums text-status-warn">
+                              {unknownCounts ? "-" : entry.unconfirmedCount}
+                            </td>
+                            <td className="font-mono font-semibold tabular-nums text-status-safe">
+                              {unknownCounts ? "-" : entry.safeCount}
+                            </td>
+                            <td className="font-mono tabular-nums text-status-stale">
+                              {unknownCounts ? "-" : entry.staleCount}
+                            </td>
+                            <td className="font-mono text-xs text-muted">
+                              {formatTimeWib(
+                                getLatestTimestamp(entry.circle, entry.visibleMembers)
+                              )}
+                            </td>
+                            <td className="text-right">
+                              <Link
+                                href={`/families/${entry.circle.id}`}
+                                className={`inline-flex min-h-10 items-center gap-1.5 px-3.5 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-navy ${
+                                  isSos
+                                    ? "cuak-liquid-btn-sos text-status-sos"
+                                    : "cuak-liquid-btn text-navy hover:text-primary-strong"
+                                }`}
+                              >
+                                <span>Detail Anggota</span>
+                                <ArrowUpRightIcon className="h-3.5 w-3.5 shrink-0" />
+                              </Link>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-navy/[0.08] pt-4 text-xs text-muted">
+                <span>
+                  Halaman {safePage} dari {totalPages} ({sortedAndFiltered.length} Family Circle)
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {familiesCursor ? (
+                    <button
+                      type="button"
+                      disabled={isRefreshing}
+                      onClick={() => void loadMoreFamilies()}
+                      className="cuak-liquid-btn inline-flex min-h-10 items-center px-4 font-semibold text-primary-strong disabled:opacity-45"
+                    >
+                      {isRefreshing ? "Memuat..." : "Muat Halaman Berikutnya"}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="cuak-liquid-btn inline-flex min-h-10 items-center px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
+                  >
+                    Sebelumnya
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() =>
+                      setCurrentPage((p) => Math.min(totalPages, p + 1))
+                    }
+                    className="cuak-liquid-btn inline-flex min-h-10 items-center px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+        </>
       )}
     </div>
   );

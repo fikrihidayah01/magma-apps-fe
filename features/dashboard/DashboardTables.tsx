@@ -14,6 +14,8 @@ import {
 import type {
   FamilyMemberRecord,
   KabupatenOption,
+  OperatorDataSourceMode,
+  OperatorMonitoringCounts,
   RegionFilterState,
 } from "@/types/cuak";
 
@@ -22,6 +24,8 @@ interface DashboardTablesProps {
   filter: RegionFilterState;
   filteredMembers: FamilyMemberRecord[];
   filteredFamilies: ScopedFamilyView[];
+  dashboardDistricts?: Record<string, OperatorMonitoringCounts>;
+  dataSource?: OperatorDataSourceMode;
   onSelectKecamatan: (kabupatenId: string, kecamatanId: string) => void;
 }
 
@@ -37,6 +41,8 @@ export function DashboardTables({
   filter,
   filteredMembers,
   filteredFamilies,
+  dashboardDistricts,
+  dataSource = "simulation",
   onSelectKecamatan,
 }: DashboardTablesProps) {
   const visibleRegions = allowedRegions.filter(
@@ -49,6 +55,22 @@ export function DashboardTables({
         (kec) => filter.kecamatanId === "all" || kec.id === filter.kecamatanId
       )
       .map((kec) => {
+        if (dataSource === "live" && dashboardDistricts) {
+          const dc = dashboardDistricts[kec.id];
+          return {
+            kabupatenId: kab.id,
+            kabupatenName: kab.name,
+            kecamatanId: kec.id,
+            kecamatanName: kec.name,
+            familyCount: dc?.families ?? 0,
+            userCount: dc?.users ?? 0,
+            safeCount: dc?.safe ?? 0,
+            sosCount: dc?.sos ?? 0,
+            unconfirmedCount: dc?.unconfirmed ?? 0,
+            staleCount: dc?.gpsStale ?? 0,
+          };
+        }
+
         const membersInKec = getUniqueMembers(
           filteredMembers.filter((m) => m.location.kecamatanId === kec.id)
         );
@@ -228,13 +250,18 @@ export function DashboardTables({
                           <SafetyStatusBadge status={entry.derivedStatus} />
                         </td>
                         <td className="font-mono text-xs">
-                          {entry.visibleMembers.length} anggota
+                          {entry.visibleMemberCount ?? entry.visibleMembers.length}{" "}
+                          anggota
                           {entry.circle.hasOutOfScopeMembers
-                            ? ` (+${entry.circle.outOfScopeCount} luar izin)`
+                            ? dataSource === "live"
+                              ? " (Sebagian di luar izin)"
+                              : ` (+${entry.circle.outOfScopeCount} luar izin)`
                             : ""}
                         </td>
                         <td className="font-mono tabular-nums text-status-stale">
-                          {entry.staleCount}
+                          {entry.breakdownCountsKnown === false
+                            ? "-"
+                            : entry.staleCount}
                         </td>
                         <td className="font-mono text-xs text-muted">
                           {formatTimeWib(

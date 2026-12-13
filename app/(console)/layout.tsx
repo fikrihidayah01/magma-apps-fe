@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { ConsoleShell } from "@/components/layout/ConsoleShell";
 import { ConsoleProvider } from "@/features/console/ConsoleContext";
-import { getOperatorSession } from "@/lib/auth/session";
+import { isBackendConfigured } from "@/lib/api/server";
+import { getLiveOperatorToken, getOperatorSession } from "@/lib/auth/session";
 
 async function AuthenticatedConsoleGate({
   children,
@@ -12,6 +13,12 @@ async function AuthenticatedConsoleGate({
 }) {
   const session = await getOperatorSession();
   if (!session) {
+    if (isBackendConfigured()) {
+      const liveToken = await getLiveOperatorToken();
+      if (liveToken) {
+        redirect("/login?reason=expired");
+      }
+    }
     redirect("/login");
   }
 

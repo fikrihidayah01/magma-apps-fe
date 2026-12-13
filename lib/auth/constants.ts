@@ -1,6 +1,12 @@
 import type { OperatorSession } from "@/types/cuak";
 
 export const SESSION_COOKIE_NAME = "cuak_operator_session";
+export const BACKEND_SESSION_COOKIE_NAME = "cuak_operator";
+export const BE_SESSION_COOKIE_NAME = BACKEND_SESSION_COOKIE_NAME;
+
+export const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, private",
+} as const;
 
 export type OperatorProfileKey =
   | "operator_lumajang"

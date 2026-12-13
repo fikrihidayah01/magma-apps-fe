@@ -1,8 +1,8 @@
-import { OPERATIONAL_BROADCAST_TEMPLATES } from "@/lib/data/operatorDataset";
 import {
-  evaluateClientTemplateReadiness,
-  type ClientTemplateReadiness,
-} from "@/features/broadcast/broadcastReadiness";
+  OPERATIONAL_BROADCAST_TEMPLATES,
+  OPERATIONAL_MAGMA_HAZARDS,
+} from "@/lib/data/operatorDataset";
+import { SIMULATED_POSKO } from "@/lib/data/poskoDataset";
 import { computeSmsSegments } from "@/lib/geo/hazardMath";
 import type {
   AiBroadcastTemplateResult,
@@ -11,11 +11,11 @@ import type {
   BroadcastGatewayMode,
   DemoFaultMode,
   FamilyMemberRecord,
-  OperatorSession,
+  MagmaHazardRecord,
+  PoskoRecord,
 } from "@/types/cuak";
 
-export { computeSmsSegments, evaluateClientTemplateReadiness };
-export type { ClientTemplateReadiness };
+export { computeSmsSegments };
 
 export const MAX_SMS_LENGTH = 459;
 
@@ -64,6 +64,12 @@ export interface EditorDraftState {
   aiDraftConfirmed: boolean;
 }
 
+export interface ClientTemplateReadiness {
+  ready: boolean;
+  missingFields: string[];
+  message: string;
+}
+
 export function applyAiTemplateToDraft(
   template: AiBroadcastTemplateResult
 ): EditorDraftState {
@@ -92,47 +98,6 @@ export function applyManualTemplateToDraft(
   };
 }
 
-export function isUntouchedManualDraft(
-  draft: EditorDraftState,
-  templates: Record<
-    BroadcastCategory,
-    { label: string; defaultTitle: string; body: string }
-  > = OPERATIONAL_BROADCAST_TEMPLATES
-): boolean {
-  if (draft.isAiDraft) {
-    return false;
-  }
-  const trimmedTitle = draft.internalTitle.trim();
-  const trimmedBody = draft.messageBody.trim();
-  if (trimmedTitle.length === 0 && trimmedBody.length === 0) {
-    return true;
-  }
-  return Object.values(templates).some(
-    (tpl) =>
-      trimmedTitle === tpl.defaultTitle.trim() &&
-      trimmedBody === tpl.body.trim()
-  );
-}
-
-export function selectCategoryForManualOrAiDraft(
-  prev: EditorDraftState,
-  category: BroadcastCategory,
-  modeTab: "manual" | "ai",
-  templates: Record<
-    BroadcastCategory,
-    { label: string; defaultTitle: string; body: string }
-  > = OPERATIONAL_BROADCAST_TEMPLATES
-): EditorDraftState {
-  if (modeTab === "manual" && isUntouchedManualDraft(prev, templates)) {
-    return applyManualTemplateToDraft(category, templates);
-  }
-  return {
-    ...prev,
-    category,
-    aiDraftConfirmed: false,
-  };
-}
-
 export function invalidateAiConfirmation(
   draft: EditorDraftState
 ): EditorDraftState {
@@ -142,6 +107,117 @@ export function invalidateAiConfirmation(
   return {
     ...draft,
     aiDraftConfirmed: false,
+  };
+}
+
+export function evaluateClientTemplateReadiness(params: {
+  category: BroadcastCategory;
+  faultMode?: DemoFaultMode;
+  uniqueUsersInScope: number;
+  allowedKabupatenIds: string[];
+  kabupatenId: string;
+  kecamatanId: string;
+  poskoList?: PoskoRecord[];
+  hazards?: MagmaHazardRecord[];
+  mode?: "simulation" | "live";
+}): ClientTemplateReadiness {
+  const missingFields: string[] = [];
+  const isLiveMode = params.mode === "live";
+  const poskoSource = params.poskoList ?? (isLiveMode ? [] : SIMULATED_POSKO);
+  const hazardSource =
+    params.hazards ?? (isLiveMode ? [] : OPERATIONAL_MAGMA_HAZARDS);
+  const faultMode = params.faultMode ?? "normal";
+
+  const isTelemetryFault =
+    faultMode === "error" ||
+    faultMode === "loading" ||
+    faultMode === "empty";
+
+  if (isTelemetryFault || params.uniqueUsersInScope === 0) {
+    missingFields.push(
+      "Data telemetri dan cakupan warga aktif pada wilayah terpilih belum tersedia."
+    );
+  }
+
+  const magmaAvailable =
+    faultMode !== "magma_down" &&
+    faultMode !== "error" &&
+    faultMode !== "loading";
+
+  const scopedHazards = !magmaAvailable
+    ? []
+    : isLiveMode
+      ? hazardSource.filter(
+          (hazard) =>
+            !hazard.kabupatenId ||
+            ((params.allowedKabupatenIds.includes(hazard.kabupatenId) ||
+              params.kabupatenId === hazard.kabupatenId) &&
+              (params.kabupatenId === "all" ||
+                hazard.kabupatenId === params.kabupatenId))
+        )
+      : hazardSource.filter(
+          (hazard) =>
+            params.allowedKabupatenIds.includes(hazard.kabupatenId) &&
+            (params.kabupatenId === "all" ||
+              hazard.kabupatenId === params.kabupatenId)
+        );
+
+  const scopedPosko = poskoSource.filter(
+    (posko) =>
+      params.allowedKabupatenIds.includes(posko.kabupatenId) &&
+      (params.kabupatenId === "all" ||
+        posko.kabupatenId === params.kabupatenId) &&
+      (params.kecamatanId === "all" || posko.kecamatanId === params.kecamatanId)
+  );
+
+  if (params.category === "hazard_info" && scopedHazards.length === 0) {
+    missingFields.push(
+      "Layer data bahaya MAGMA Indonesia pada wilayah ini tidak tersedia."
+    );
+  }
+
+  if (params.category === "evacuation_instruction") {
+    if (scopedHazards.length === 0) {
+      missingFields.push(
+        "Data bahaya MAGMA Indonesia belum tersedia untuk mendasari instruksi evakuasi."
+      );
+    }
+    const hasVerifiedPoskoAndRoute = scopedPosko.some(
+      (posko) =>
+        posko.verificationStatus === "verified" &&
+        posko.officialRouteVerified &&
+        posko.officialRouteLabel !== null
+    );
+    if (!hasVerifiedPoskoAndRoute) {
+      missingFields.push(
+        "Data posko terverifikasi dan jalur evakuasi resmi terverifikasi belum tersedia untuk wilayah ini."
+      );
+    }
+  }
+
+  if (params.category === "post_change") {
+    const hasVerifiedPosko = scopedPosko.some(
+      (posko) => posko.verificationStatus === "verified"
+    );
+    if (!hasVerifiedPosko) {
+      missingFields.push(
+        "Belum ada posko terverifikasi untuk menerbitkan perubahan posko pada wilayah ini."
+      );
+    }
+  }
+
+  if (missingFields.length > 0) {
+    return {
+      ready: false,
+      missingFields,
+      message: `Draft AI untuk kategori ini diblokir karena data wajib belum lengkap: ${missingFields.join(" ")}`,
+    };
+  }
+
+  return {
+    ready: true,
+    missingFields: [],
+    message: "Data konteks siap untuk pembuatan draft AI.",
   };
 }
 
@@ -201,41 +277,6 @@ export function analyzeBroadcastTargets(
     staleCount,
     duplicatePhoneCount,
   };
-}
-
-export function dedupeBroadcastBatches(
-  batches: BroadcastBatchRecord[]
-): BroadcastBatchRecord[] {
-  const seen = new Set<string>();
-  const unique: BroadcastBatchRecord[] = [];
-  for (const batch of batches) {
-    if (seen.has(batch.id)) continue;
-    seen.add(batch.id);
-    unique.push(batch);
-  }
-  return unique;
-}
-
-export function isBroadcastBatchInOperatorScope(
-  batch: BroadcastBatchRecord,
-  operator: Pick<OperatorSession, "id" | "allowedKabupatenIds">
-): boolean {
-  if (batch.operatorId && batch.operatorId === operator.id) {
-    return true;
-  }
-  const allowed = batch.allowedKabupatenIds ?? [];
-  return allowed.some((kabId) =>
-    operator.allowedKabupatenIds.includes(kabId)
-  );
-}
-
-export function filterBroadcastBatchesForOperator(
-  batches: BroadcastBatchRecord[],
-  operator: Pick<OperatorSession, "id" | "allowedKabupatenIds">
-): BroadcastBatchRecord[] {
-  return batches.filter((batch) =>
-    isBroadcastBatchInOperatorScope(batch, operator)
-  );
 }
 
 export function reconcileBroadcastBatches(

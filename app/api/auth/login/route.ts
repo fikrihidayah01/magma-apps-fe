@@ -1,5 +1,18 @@
 import { NextResponse } from "next/server";
 import {
+  BackendApiError,
+  backendRequest,
+  extractSetCookieToken,
+  isBackendConfigured,
+  resolveBackendOrigin,
+} from "@/lib/api/server";
+import {
+  backendLoginPayloadSchema,
+  liveLoginPayloadSchema,
+} from "@/lib/auth/backendSchemas";
+import {
+  BACKEND_SESSION_COOKIE_NAME,
+  NO_STORE_HEADERS,
   OPERATOR_ACCOUNTS,
   resolveOperatorProfileByIdentifier,
   SESSION_COOKIE_NAME,
@@ -7,14 +20,140 @@ import {
 } from "@/lib/auth/constants";
 import { isLocalhostRequest } from "@/lib/auth/localhostGuard";
 import { assertSameOrigin, OriginGuardError } from "@/lib/auth/originGuard";
+import { verifyLiveOperatorSession } from "@/lib/auth/session";
 import {
   localhostAutoLoginSchema,
   loginPayloadSchema,
 } from "@/lib/validation/schemas";
 
-const NO_STORE_HEADERS = {
-  "Cache-Control": "no-store, no-cache, must-revalidate, private",
-};
+async function handleLiveLogin(
+  request: Request,
+  body: unknown,
+  isAutoLoginRequest: boolean
+): Promise<NextResponse> {
+  if (isAutoLoginRequest) {
+    return NextResponse.json(
+      {
+        message:
+          "Auto-login lokal dinonaktifkan saat mode backend live aktif.",
+      },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const parsed = liveLoginPayloadSchema.safeParse(body);
+  if (!parsed.success) {
+    const firstIssue =
+      parsed.error.issues[0]?.message ?? "Data login tidak valid.";
+    return NextResponse.json(
+      { message: firstIssue },
+      { status: 400, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  try {
+    const origin = resolveBackendOrigin(request);
+    const loginRes = await backendRequest<unknown>({
+      method: "POST",
+      path: "/api/v1/operator/auth/login",
+      data: {
+        username: parsed.data.username,
+        password: parsed.data.password,
+      },
+      origin,
+      fallbackMessage:
+        "Kredensial operator tidak valid atau layanan autentikasi menolak akses.",
+    });
+
+    const extracted = extractSetCookieToken(
+      loginRes.headers,
+      BACKEND_SESSION_COOKIE_NAME
+    );
+    if (!extracted) {
+      return NextResponse.json(
+        { message: "Sesi operator gagal diterbitkan oleh layanan backend." },
+        { status: 502, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const sessionCheck = await verifyLiveOperatorSession({
+      token: extracted.value,
+    });
+    if (sessionCheck.status === "unavailable") {
+      return NextResponse.json(
+        { message: "Gagal memverifikasi profil operator dari layanan backend." },
+        { status: 503, headers: NO_STORE_HEADERS }
+      );
+    }
+    if (sessionCheck.status !== "authenticated") {
+      return NextResponse.json(
+        { message: "Sesi operator tidak valid atau tidak berwenang." },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (sessionCheck.session.role !== "operator") {
+      return NextResponse.json(
+        {
+          message:
+            "Akses ditolak: akun tidak memiliki izin operator Command Center.",
+        },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const parsedPayload = backendLoginPayloadSchema.safeParse(loginRes.payload);
+    const expiresAt =
+      (parsedPayload.success ? parsedPayload.data.expires_at : undefined) ??
+      extracted.expires?.toISOString() ??
+      null;
+
+    const response = NextResponse.json(
+      {
+        operator: sessionCheck.session,
+        expiresAt,
+      },
+      { status: 200, headers: NO_STORE_HEADERS }
+    );
+
+    const isProd = process.env.NODE_ENV === "production";
+    response.cookies.set(BACKEND_SESSION_COOKIE_NAME, extracted.value, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isProd,
+      path: "/",
+      ...(extracted.expires
+        ? { expires: extracted.expires }
+        : { maxAge: extracted.maxAge ?? 60 * 60 * 8 }),
+    });
+
+    response.cookies.set(SESSION_COOKIE_NAME, "", {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isProd,
+      path: "/",
+      maxAge: 0,
+    });
+
+    return response;
+  } catch (error: unknown) {
+    if (error instanceof BackendApiError) {
+      const headers: Record<string, string> = { ...NO_STORE_HEADERS };
+      if (error.retryAfter) {
+        headers["Retry-After"] = error.retryAfter;
+      }
+      return NextResponse.json(
+        { message: error.message },
+        { status: error.status, headers }
+      );
+    }
+
+    return NextResponse.json(
+      { message: "Terjadi kesalahan saat memproses login operator." },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
+  }
+}
 
 export async function POST(request: Request) {
   try {
@@ -46,6 +185,10 @@ export async function POST(request: Request) {
     body !== null &&
     "autoLogin" in body &&
     (body as { autoLogin?: unknown }).autoLogin === true;
+
+  if (isBackendConfigured()) {
+    return handleLiveLogin(request, body, isAutoLoginRequest);
+  }
 
   let profileKey: OperatorProfileKey;
 

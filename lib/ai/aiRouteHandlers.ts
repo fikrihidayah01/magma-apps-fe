@@ -1,31 +1,37 @@
 import { NextResponse } from "next/server";
 import {
-  generateEvacuationAnalysis,
   generateBroadcastTemplate,
+  generateEvacuationAnalysis,
   GeminiWrapperError,
   type GenerateContentFn,
 } from "@/lib/ai/geminiClient";
 import {
   BackendUnavailableError,
+  checkTemplateDataReadiness,
   getDataContextAdapter,
   PiiLeakDetectedError,
-  checkTemplateDataReadiness,
   type DataContextAdapter,
 } from "@/lib/ai/knowledgeAdapter";
+import { isRegionInOperatorScope } from "@/lib/ai/aiScopeGuard";
+import { BackendApiError, isBackendConfigured } from "@/lib/api/server";
+import { NO_STORE_HEADERS } from "@/lib/auth/constants";
 import { assertSameOrigin, OriginGuardError } from "@/lib/auth/originGuard";
-import { getOperatorSession } from "@/lib/auth/session";
+import {
+  getLiveOperatorToken,
+  getOperatorSession,
+  verifyLiveOperatorSession,
+} from "@/lib/auth/session";
 import {
   aiAnalyzeRequestSchema,
   aiTemplateRequestSchema,
 } from "@/lib/validation/schemas";
 import type { OperatorSession } from "@/types/cuak";
 
-export const NO_STORE_HEADERS = {
-  "Cache-Control": "no-store, no-cache, must-revalidate, private",
-} as const;
+export { NO_STORE_HEADERS };
 
 export interface AiRouteDeps {
-  getSession?: () => Promise<OperatorSession | null>;
+  getSession?: (request?: Request) => Promise<OperatorSession | null>;
+  getOperatorToken?: (request?: Request) => Promise<string | null>;
   dataAdapter?: DataContextAdapter;
   generateContentFn?: GenerateContentFn;
 }
@@ -33,18 +39,25 @@ export interface AiRouteDeps {
 function errorJson(
   status: number,
   msg: string,
-  extra?: Record<string, unknown>
+  extra?: Record<string, unknown>,
+  extraHeaders?: Record<string, string>
 ): NextResponse {
+  const headers = extraHeaders
+    ? { ...NO_STORE_HEADERS, ...extraHeaders }
+    : NO_STORE_HEADERS;
   return NextResponse.json(
     { error: msg, message: msg, ...extra },
-    { status, headers: NO_STORE_HEADERS }
+    { status, headers }
   );
 }
 
 async function authorizeOperatorPost(
   request: Request,
   deps?: AiRouteDeps
-): Promise<{ session: OperatorSession } | { response: NextResponse }> {
+): Promise<
+  | { session: OperatorSession; operatorToken?: string }
+  | { response: NextResponse }
+> {
   try {
     assertSameOrigin(request);
   } catch (error: unknown) {
@@ -54,8 +67,29 @@ async function authorizeOperatorPost(
     return { response: errorJson(403, "Origin permintaan tidak diizinkan.") };
   }
 
-  const getSession = deps?.getSession ?? getOperatorSession;
-  const session = await getSession();
+  let session: OperatorSession | null = null;
+  if (deps?.getSession) {
+    session = await deps.getSession(request);
+  } else if (isBackendConfigured()) {
+    const result = await verifyLiveOperatorSession({ request });
+    if (result.status === "unavailable") {
+      return {
+        response: errorJson(
+          503,
+          "Layanan verifikasi sesi backend sedang tidak tersedia."
+        ),
+      };
+    }
+    if (result.status === "unauthenticated") {
+      return {
+        response: errorJson(401, "Sesi operator tidak aktif atau belum login."),
+      };
+    }
+    session = result.session;
+  } else {
+    session = await getOperatorSession(request);
+  }
+
   if (!session) {
     return {
       response: errorJson(401, "Sesi operator tidak aktif atau belum login."),
@@ -70,12 +104,36 @@ async function authorizeOperatorPost(
     };
   }
 
-  return { session };
+  const rawToken = deps?.getOperatorToken
+    ? await deps.getOperatorToken(request)
+    : await getLiveOperatorToken(request);
+
+  return {
+    session,
+    operatorToken: rawToken?.trim() ? rawToken.trim() : undefined,
+  };
 }
 
 function mapAiErrorToResponse(error: unknown): NextResponse {
   if (error instanceof BackendUnavailableError) {
     return errorJson(503, error.message);
+  }
+  if (error instanceof BackendApiError) {
+    const mappedStatus =
+      error.status === 400 ||
+      error.status === 401 ||
+      error.status === 403 ||
+      error.status === 422 ||
+      error.status === 429 ||
+      error.status === 503
+        ? error.status
+        : error.status >= 500
+          ? 502
+          : error.status;
+    const retryHeaders = error.retryAfter
+      ? { "Retry-After": error.retryAfter }
+      : undefined;
+    return errorJson(mappedStatus, error.message, undefined, retryHeaders);
   }
   if (error instanceof PiiLeakDetectedError) {
     return errorJson(
@@ -106,7 +164,7 @@ export async function handlePostAiAnalyze(
   if ("response" in auth) {
     return auth.response;
   }
-  const { session } = auth;
+  const { session, operatorToken } = auth;
 
   let rawBody: unknown;
   try {
@@ -124,10 +182,14 @@ export async function handlePostAiAnalyze(
   }
 
   const input = parsed.data;
-  if (
-    input.kabupatenId !== "all" &&
-    !session.allowedKabupatenIds.includes(input.kabupatenId)
-  ) {
+  const adapter = deps?.dataAdapter ?? getDataContextAdapter();
+  const scopeCheck = await isRegionInOperatorScope(
+    input,
+    session,
+    adapter.mode === "live",
+    operatorToken
+  );
+  if (!scopeCheck.allowed) {
     return errorJson(
       403,
       "Wilayah yang dipilih berada di luar cakupan izin operator."
@@ -135,7 +197,6 @@ export async function handlePostAiAnalyze(
   }
 
   try {
-    const adapter = deps?.dataAdapter ?? getDataContextAdapter();
     const knowledge = await adapter.getRegionSnapshot({
       allowedKabupatenIds: session.allowedKabupatenIds,
       kabupatenId: input.kabupatenId,
@@ -145,6 +206,11 @@ export async function handlePostAiAnalyze(
       radiusCenterLat: input.radiusCenterLat,
       radiusCenterLng: input.radiusCenterLng,
       faultMode: input.faultMode,
+      operatorToken,
+      kabupatenLevel: scopeCheck.kabupatenLevel,
+      allowedCityIds: scopeCheck.allowedCityIds,
+      districtIds: scopeCheck.districtIds,
+      districtNamesById: scopeCheck.districtNamesById,
     });
 
     const analysis = await generateEvacuationAnalysis(
@@ -181,7 +247,7 @@ export async function handlePostAiTemplate(
   if ("response" in auth) {
     return auth.response;
   }
-  const { session } = auth;
+  const { session, operatorToken } = auth;
 
   let rawBody: unknown;
   try {
@@ -199,10 +265,14 @@ export async function handlePostAiTemplate(
   }
 
   const input = parsed.data;
-  if (
-    input.kabupatenId !== "all" &&
-    !session.allowedKabupatenIds.includes(input.kabupatenId)
-  ) {
+  const adapter = deps?.dataAdapter ?? getDataContextAdapter();
+  const scopeCheck = await isRegionInOperatorScope(
+    input,
+    session,
+    adapter.mode === "live",
+    operatorToken
+  );
+  if (!scopeCheck.allowed) {
     return errorJson(
       403,
       "Wilayah yang dipilih berada di luar cakupan izin operator."
@@ -210,7 +280,6 @@ export async function handlePostAiTemplate(
   }
 
   try {
-    const adapter = deps?.dataAdapter ?? getDataContextAdapter();
     const knowledge = await adapter.getRegionSnapshot({
       allowedKabupatenIds: session.allowedKabupatenIds,
       kabupatenId: input.kabupatenId,
@@ -220,6 +289,11 @@ export async function handlePostAiTemplate(
       radiusCenterLat: input.radiusCenterLat,
       radiusCenterLng: input.radiusCenterLng,
       faultMode: input.faultMode,
+      operatorToken,
+      kabupatenLevel: scopeCheck.kabupatenLevel,
+      allowedCityIds: scopeCheck.allowedCityIds,
+      districtIds: scopeCheck.districtIds,
+      districtNamesById: scopeCheck.districtNamesById,
     });
 
     const readiness = checkTemplateDataReadiness(knowledge, input.category);
