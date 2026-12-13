@@ -72,7 +72,7 @@ export default function LoginPage({
         <div className="relative h-full min-h-[calc(100vh-2rem)] w-full overflow-hidden rounded-[28px] bg-obsidian shadow-[0_20px_50px_-20px_rgba(17,26,74,0.22)]">
           <div className="cuak-login-map-drift absolute -inset-8 will-change-transform">
             <Image
-              src="/images/login-magma-map.jpg"
+              src="/images/login-magma-map.svg"
               alt=""
               fill
               priority
