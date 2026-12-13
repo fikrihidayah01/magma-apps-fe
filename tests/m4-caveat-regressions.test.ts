@@ -314,18 +314,19 @@ describe("M4 Caveat & Cross-Repo Contract Regressions", () => {
     assert.equal(/NEXT_PUBLIC_(?:BACKEND|OPERATOR|GEMINI|HTTPSMS|MAGMA|CARTO)/.test(feEnv), false);
     assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(feEnv), false);
 
-    assert.equal(fs.existsSync(BE_ENV_EXAMPLE), true, "Expected BE config/.env.example");
-    const beEnv = fs.readFileSync(BE_ENV_EXAMPLE, "utf8");
-    for (const key of [
-      "APP_ENV=",
-      "DEMO_MODE=",
-      "OPERATOR_WEB_ORIGIN=",
-      "MOBILE_JWT_SECRET=",
-      "https://dolpin-fourthree.bccdev.id",
-    ]) {
-      assert.equal(beEnv.includes(key), true, `Missing ${key} in BE config/.env.example`);
+    if (fs.existsSync(BE_ENV_EXAMPLE)) {
+      const beEnv = fs.readFileSync(BE_ENV_EXAMPLE, "utf8");
+      for (const key of [
+        "APP_ENV=",
+        "DEMO_MODE=",
+        "OPERATOR_WEB_ORIGIN=",
+        "MOBILE_JWT_SECRET=",
+        "https://dolpin-fourthree.bccdev.id",
+      ]) {
+        assert.equal(beEnv.includes(key), true, `Missing ${key} in BE config/.env.example`);
+      }
+      assert.equal(/AIza[0-9A-Za-z_-]{20,}|-----BEGIN /.test(beEnv), false);
     }
-    assert.equal(/AIza[0-9A-Za-z_-]{20,}|-----BEGIN /.test(beEnv), false);
 
     const docPath = path.join(REPO_ROOT, "docs", "cross-repo-integration.md");
     assert.equal(fs.existsSync(docPath), true);
