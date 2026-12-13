@@ -1,0 +1,36 @@
+@keyframes cuak-login-map-drift {
+  0% {
+    transform: scale(1.1) translate3d(-3.2%, -1%, 0);
+  }
+  50% {
+    transform: scale(1.12) translate3d(0.4%, 1%, 0);
+  }
+  100% {
+    transform: scale(1.1) translate3d(3.2%, -0.6%, 0);
+  }
+}
+
+@keyframes cuak-login-vignette-breathe {
+  0% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0.92;
+  }
+}
+
+.cuak-login-map-drift {
+  animation: cuak-login-map-drift 20s ease-in-out infinite alternate;
+}
+
+.cuak-login-vignette {
+  animation: cuak-login-vignette-breathe 12s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cuak-login-map-drift,
+  .cuak-login-vignette {
+    animation: none;
+    transform: scale(1.06);
+  }
+}

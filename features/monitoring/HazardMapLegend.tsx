@@ -1,10 +1,19 @@
 "use client";
 
+import Image from "next/image";
+
 const MAGMA_VOLCANO_LEGEND = [
-  { label: "G. Api Lv. I Normal", dotClass: "bg-status-safe", textClass: "text-status-safe" },
-  { label: "Lv. II Waspada", dotClass: "bg-status-warn", textClass: "text-status-warn" },
-  { label: "Lv. III Siaga", dotClass: "bg-primary-strong", textClass: "text-primary-strong" },
-  { label: "Lv. IV Awas", dotClass: "bg-status-sos", textClass: "text-status-sos" },
+  { label: "G. Api Lv. I Normal", icon: "/images/markers/volcano-normal.gif", textClass: "text-status-safe" },
+  { label: "Lv. II Waspada", icon: "/images/markers/volcano-waspada.gif", textClass: "text-status-warn" },
+  { label: "Lv. III Siaga", icon: "/images/markers/volcano-siaga.gif", textClass: "text-primary-strong" },
+  { label: "Lv. IV Awas", icon: "/images/markers/volcano-awas.gif", textClass: "text-status-sos" },
+] as const;
+
+const OTHER_HAZARD_LEGEND = [
+  { label: "Episenter Gempa", icon: "/images/markers/earthquake.gif", textClass: "text-navy" },
+  { label: "Potensi Tsunami", icon: "/images/markers/earthquake-tsunami.gif", textClass: "text-status-sos" },
+  { label: "Tsunami", icon: "/images/markers/tsunami.gif", textClass: "text-navy" },
+  { label: "Longsor / Gerakan Tanah", icon: "/images/markers/landslide.gif", textClass: "text-primary-strong" },
 ] as const;
 
 const CITIZEN_LEGEND = [
@@ -35,20 +44,35 @@ export function HazardMapLegend({
           key={item.label}
           className={`inline-flex items-center gap-1.5 font-semibold ${item.textClass}`}
         >
-          <span className={`inline-block h-3 w-3 rounded-full ${item.dotClass}`} />
+          <Image
+            src={item.icon}
+            alt=""
+            width={18}
+            height={18}
+            unoptimized
+            aria-hidden="true"
+            className="h-4.5 w-4.5 shrink-0 object-contain"
+          />
           <span>{item.label}</span>
         </span>
       ))}
-      <span className="inline-flex items-center gap-1.5 font-semibold text-navy">
-        <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border-2 border-navy bg-surface text-[9px] font-bold text-navy">
-          M
+      {OTHER_HAZARD_LEGEND.map((item) => (
+        <span
+          key={item.label}
+          className={`inline-flex items-center gap-1.5 font-semibold ${item.textClass}`}
+        >
+          <Image
+            src={item.icon}
+            alt=""
+            width={18}
+            height={18}
+            unoptimized
+            aria-hidden="true"
+            className="h-4.5 w-4.5 shrink-0 object-contain"
+          />
+          <span>{item.label}</span>
         </span>
-        <span>Episenter Gempa</span>
-      </span>
-      <span className="inline-flex items-center gap-1.5 font-semibold text-status-sos">
-        <span className="inline-block h-3 w-3 rounded-sm border-2 border-status-sos bg-status-sos-soft" />
-        <span>Potensi Tsunami</span>
-      </span>
+      ))}
       <span className="inline-flex items-center gap-1.5 font-semibold text-navy">
         <span className="inline-block h-3 w-3 rounded-full border-2 border-navy bg-primary-soft" />
         <span>Titik Inspeksi Peta</span>

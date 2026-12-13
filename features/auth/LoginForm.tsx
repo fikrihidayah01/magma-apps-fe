@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ShieldCheckIcon, SosBeaconIcon } from "@/components/ui/Icons";
@@ -135,16 +136,20 @@ export function LoginForm({
   }
 
   return (
-    <div className="cuak-card border-t-[3px] border-t-primary p-6 sm:p-8">
-      <div className="flex items-center gap-3">
-        <span
-          aria-hidden="true"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-primary-strong font-mono text-sm font-bold text-white shadow-[0_6px_16px_-4px_rgba(236,101,43,0.45)]"
-        >
-          CK
-        </span>
+    <div className="w-full py-2">
+      <div className="flex flex-col items-start gap-3 border-b border-border pb-5">
+        <Image
+          src="/images/cuak-logo.png"
+          alt="Logo Find My CUAK"
+          width={96}
+          height={96}
+          priority
+          className="h-24 w-24 shrink-0 object-contain"
+        />
         <div>
-          <h1 className="text-xl font-bold text-navy">CUAK Command Center</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-navy">
+            CUAK Command Center
+          </h1>
           <p className="text-xs font-medium text-muted">
             Portal Operator Pemantauan &amp; Broadcast Kebencanaan
           </p>

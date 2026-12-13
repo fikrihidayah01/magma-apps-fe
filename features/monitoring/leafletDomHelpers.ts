@@ -52,21 +52,50 @@ function makeSvgNode(tag: string, attrs: Record<string, string>): SVGElement {
   return node;
 }
 
-function createHazardSvg(type: MagmaHazardType, color: string): SVGElement {
-  const svg = makeSvgNode("svg", { viewBox: "0 0 24 24", width: "18", height: "18", "aria-hidden": "true" });
+function resolveHazardGifSrc(type: MagmaHazardType, level: MagmaAlertLevel): string {
   if (type === "volcano") {
-    svg.appendChild(makeSvgNode("path", { d: "M3 20L9.5 8H14.5L21 20H3Z", fill: color }));
-    svg.appendChild(makeSvgNode("path", { d: "M10.5 6C10.5 4.6 11.7 3.5 13.2 3.5C14.3 3.5 15.2 4.1 15.6 5", fill: "none", stroke: color, "stroke-width": "1.8", "stroke-linecap": "round" }));
-  } else if (type === "earthquake") {
-    svg.appendChild(makeSvgNode("circle", { cx: "12", cy: "12", r: "8", fill: "none", stroke: color, "stroke-width": "2" }));
-    svg.appendChild(makeSvgNode("path", { d: "M12 7L17 12L12 17L7 12Z", fill: color }));
-  } else if (type === "tsunami") {
-    svg.appendChild(makeSvgNode("path", { d: "M3 16C5.5 16 6.5 12 10 12C12 12 13 13.5 13 15C13 16.5 11.8 17.5 10.5 17.5H20M4 19.5H20M9 8.5C11.5 5.5 16.5 5.5 19 9", fill: "none", stroke: color, "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
-  } else {
-    svg.appendChild(makeSvgNode("path", { d: "M4 19L12 5L20 19H4Z", fill: "none", stroke: color, "stroke-width": "2", "stroke-linejoin": "round" }));
-    svg.appendChild(makeSvgNode("path", { d: "M12 10V14M12 16.5V17", stroke: color, "stroke-width": "2", "stroke-linecap": "round" }));
+    return `/images/markers/volcano-${level}.gif`;
   }
-  return svg;
+  if (type === "earthquake") {
+    return level === "awas"
+      ? "/images/markers/earthquake-tsunami.gif"
+      : "/images/markers/earthquake.gif";
+  }
+  if (type === "tsunami") {
+    return "/images/markers/tsunami.gif";
+  }
+  return "/images/markers/landslide.gif";
+}
+
+/** Create an animated GIF marker wrapper with optional active selection ring. */
+export function createGifPinBadge(src: string, size: number, isSelected: boolean): HTMLDivElement {
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = "";
+  img.width = size;
+  img.height = size;
+  img.setAttribute("aria-hidden", "true");
+  Object.assign(img.style, {
+    width: `${size}px`,
+    height: `${size}px`,
+    objectFit: "contain",
+    display: "block",
+    filter: "drop-shadow(0 2px 5px rgba(17, 26, 74, 0.34))",
+  });
+  const pin = makeEl("div", {
+    width: `${size + 4}px`,
+    height: `${size + 4}px`,
+    borderRadius: "9999px",
+    backgroundColor: isSelected ? "rgba(255, 255, 255, 0.88)" : "transparent",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    boxShadow: isSelected
+      ? "0 0 0 2.5px #111a4a, 0 4px 10px rgba(17, 26, 74, 0.3)"
+      : "none",
+  });
+  pin.appendChild(img);
+  return pin;
 }
 
 export function createTooltipElement(text: string): HTMLSpanElement {
@@ -76,28 +105,16 @@ export function createTooltipElement(text: string): HTMLSpanElement {
 export function createHazardMarkerIcon(hazard: MagmaHazardRecord, isSelected: boolean): L.DivIcon {
   const palette = getHazardPalette(hazard.alertLevel);
   const shortName = hazard.title.split(" (")[0];
+  const iconSize = isSelected ? 40 : 36;
   const root = makeEl("div", {
     display: "inline-flex",
     flexDirection: "column",
     alignItems: "center",
     gap: "3px",
-    transform: "translate(-50%, -17px)",
+    transform: `translate(-50%, -${Math.round(iconSize / 2)}px)`,
     pointerEvents: "auto",
   });
-  const pin = makeEl("div", {
-    width: "34px",
-    height: "34px",
-    borderRadius: "9999px",
-    backgroundColor: "#ffffff",
-    border: `2.5px solid ${palette.fg}`,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    boxShadow: isSelected
-      ? "0 0 0 3px #111a4a, 0 3px 8px rgba(17, 26, 74, 0.28)"
-      : "0 2px 6px rgba(17, 26, 74, 0.2)",
-  });
-  pin.appendChild(createHazardSvg(hazard.type, palette.fg));
+  const pin = createGifPinBadge(resolveHazardGifSrc(hazard.type, hazard.alertLevel), iconSize, isSelected);
 
   const labelPill = makeEl("div", {
     display: "inline-flex",

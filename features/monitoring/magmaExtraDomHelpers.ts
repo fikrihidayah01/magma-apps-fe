@@ -1,4 +1,5 @@
 import L from "leaflet";
+import { createGifPinBadge } from "@/features/monitoring/leafletDomHelpers";
 import { formatDistanceKm, isValidCoordinatePair } from "@/lib/geo/distanceCalc";
 import type {
   CheckedMapLocation,
@@ -42,27 +43,6 @@ function createPill(text: string, color: string, backgroundColor: string): HTMLS
   );
 }
 
-function createEarthquakeSvg(color: string, tsunami: boolean): SVGElement {
-  const svg = makeSvgNode("svg", {
-    viewBox: "0 0 24 24",
-    width: "16",
-    height: "16",
-    "aria-hidden": "true",
-  });
-  svg.appendChild(
-    makeSvgNode("circle", {
-      cx: "12",
-      cy: "12",
-      r: "8",
-      fill: "none",
-      stroke: color,
-      "stroke-width": tsunami ? "2.4" : "2",
-    })
-  );
-  svg.appendChild(makeSvgNode("path", { d: "M12 7L17 12L12 17L7 12Z", fill: color }));
-  return svg;
-}
-
 function createPinSvg(): SVGElement {
   const svg = makeSvgNode("svg", {
     viewBox: "0 0 24 24",
@@ -85,30 +65,20 @@ function createPinSvg(): SVGElement {
 export function createEarthquakeIcon(eq: MagmaEarthquakeItem, isSelected: boolean): L.DivIcon {
   const color = eq.tsunamiPotential ? "#b91c1c" : eq.magnitude >= 5.5 ? "#b83d0a" : "#111a4a";
   const soft = eq.tsunamiPotential ? "#fef2f2" : "#f1f5f9";
+  const iconSize = eq.tsunamiPotential || isSelected ? 38 : 34;
+  const gifSrc = eq.tsunamiPotential
+    ? "/images/markers/earthquake-tsunami.gif"
+    : "/images/markers/earthquake.gif";
   const root = makeEl("div", {
     display: "inline-flex",
     flexDirection: "column",
     alignItems: "center",
     gap: "2px",
-    transform: "translate(-50%, -14px)",
+    transform: `translate(-50%, -${Math.round(iconSize / 2)}px)`,
     pointerEvents: "auto",
   });
 
-  const pin = makeEl("div", {
-    width: "28px",
-    height: "28px",
-    borderRadius: "9999px",
-    backgroundColor: "#ffffff",
-    border: `${isSelected ? 3 : 2}px solid ${color}`,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    boxShadow: isSelected
-      ? "0 0 0 3px #111a4a, 0 3px 8px rgba(17, 26, 74, 0.25)"
-      : "0 2px 5px rgba(17, 26, 74, 0.2)",
-  });
-  pin.appendChild(createEarthquakeSvg(color, eq.tsunamiPotential));
-  root.appendChild(pin);
+  root.appendChild(createGifPinBadge(gifSrc, iconSize, isSelected));
 
   const magPill = makeEl("div", {
     display: "inline-flex",

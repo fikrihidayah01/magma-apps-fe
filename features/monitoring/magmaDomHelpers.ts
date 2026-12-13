@@ -1,6 +1,6 @@
 import L from "leaflet";
 import { isValidCoordinatePair } from "@/lib/geo/distanceCalc";
-import { getHazardPalette } from "@/features/monitoring/leafletDomHelpers";
+import { createGifPinBadge, getHazardPalette } from "@/features/monitoring/leafletDomHelpers";
 import type { MagmaVolcanoItem } from "@/types/magma";
 
 export {
@@ -9,8 +9,6 @@ export {
   syncCheckedLocationGroup,
   syncEarthquakeGroup,
 } from "./magmaExtraDomHelpers";
-
-const SVG_NS = "http://www.w3.org/2000/svg";
 
 function makeEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -23,31 +21,12 @@ function makeEl<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-function makeSvgNode(tag: string, attrs: Record<string, string>): SVGElement {
-  const node = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-  return node;
-}
-
-function createVolcanoSvg(color: string, size: number): SVGElement {
-  const svg = makeSvgNode("svg", {
-    viewBox: "0 0 24 24",
-    width: String(size),
-    height: String(size),
-    "aria-hidden": "true",
-  });
-  svg.appendChild(makeSvgNode("path", { d: "M3 20L9.5 8H14.5L21 20H3Z", fill: color }));
-  svg.appendChild(
-    makeSvgNode("path", {
-      d: "M10.5 6C10.5 4.6 11.7 3.5 13.2 3.5C14.3 3.5 15.2 4.1 15.6 5",
-      fill: "none",
-      stroke: color,
-      "stroke-width": "1.8",
-      "stroke-linecap": "round",
-    })
-  );
-  return svg;
-}
+const VOLCANO_GIF_BY_LEVEL: Record<MagmaVolcanoItem["alertLevel"], string> = {
+  normal: "/images/markers/volcano-normal.gif",
+  waspada: "/images/markers/volcano-waspada.gif",
+  siaga: "/images/markers/volcano-siaga.gif",
+  awas: "/images/markers/volcano-awas.gif",
+};
 
 function createPill(text: string, color: string, backgroundColor: string): HTMLSpanElement {
   return makeEl(
@@ -85,32 +64,19 @@ export function createRealVolcanoIcon(
 ): L.DivIcon {
   const palette = getHazardPalette(volcano.alertLevel);
   const elevated = volcano.statusLevel >= 3 || isSelected;
-  const diameter = elevated ? 30 : 22;
-  const svgSize = elevated ? 16 : 12;
+  const iconSize = elevated ? 38 : 30;
+  const gifSrc = VOLCANO_GIF_BY_LEVEL[volcano.alertLevel] ?? VOLCANO_GIF_BY_LEVEL.normal;
 
   const root = makeEl("div", {
     display: "inline-flex",
     flexDirection: "column",
     alignItems: "center",
     gap: "2px",
-    transform: `translate(-50%, -${Math.round(diameter / 2)}px)`,
+    transform: `translate(-50%, -${Math.round(iconSize / 2)}px)`,
     pointerEvents: "auto",
   });
 
-  const pin = makeEl("div", {
-    width: `${diameter}px`,
-    height: `${diameter}px`,
-    borderRadius: "9999px",
-    backgroundColor: "#ffffff",
-    border: `${isSelected ? 3 : 2}px solid ${palette.fg}`,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    boxShadow: isSelected
-      ? "0 0 0 3px #111a4a, 0 3px 8px rgba(17, 26, 74, 0.28)"
-      : "0 1px 4px rgba(17, 26, 74, 0.2)",
-  });
-  pin.appendChild(createVolcanoSvg(palette.fg, svgSize));
+  const pin = createGifPinBadge(gifSrc, iconSize, isSelected);
   root.appendChild(pin);
 
   if (elevated) {
