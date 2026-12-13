@@ -1,12 +1,12 @@
 "use client";
 
-import { useState } from "react";
 import { BroadcastWaveIcon, RefreshSpinIcon, SosBeaconIcon } from "@/components/ui/Icons";
 import { Select } from "@/components/ui/Select";
 import {
   BROADCAST_CATEGORIES,
   BROADCAST_CATEGORY_LABELS,
   MAX_SMS_LENGTH,
+  type BroadcastEditorModeTab,
   type ClientTemplateReadiness,
   type EditorDraftState,
 } from "@/features/broadcast/broadcastEditorUtils";
@@ -17,6 +17,8 @@ import type {
 } from "@/types/cuak";
 
 export interface BroadcastEditorSectionProps {
+  modeTab: BroadcastEditorModeTab;
+  onChangeModeTab: (tab: BroadcastEditorModeTab) => void;
   draft: EditorDraftState;
   readiness: ClientTemplateReadiness;
   generating: boolean;
@@ -29,13 +31,14 @@ export interface BroadcastEditorSectionProps {
   canOpenReview: boolean;
   onSelectCategory: (category: BroadcastCategory) => void;
   onGenerateAi: () => void;
-  onSwitchToManualTemplate: (category: BroadcastCategory) => void;
   onChangeTitle: (value: string) => void;
   onChangeBody: (value: string) => void;
   onOpenReview: () => void;
 }
 
 export function BroadcastEditorSection({
+  modeTab,
+  onChangeModeTab,
   draft,
   readiness,
   generating,
@@ -48,12 +51,10 @@ export function BroadcastEditorSection({
   canOpenReview,
   onSelectCategory,
   onGenerateAi,
-  onSwitchToManualTemplate,
   onChangeTitle,
   onChangeBody,
   onOpenReview,
 }: BroadcastEditorSectionProps) {
-  const [modeTab, setModeTab] = useState<"manual" | "ai">("manual");
   const isGenerateDisabled = generating || !readiness.ready;
 
   return (
@@ -64,7 +65,7 @@ export function BroadcastEditorSection({
 
       <AiTemplateGeneratorBar
         modeTab={modeTab}
-        onChangeModeTab={setModeTab}
+        onChangeModeTab={onChangeModeTab}
         selectedCategory={draft.category}
         readiness={readiness}
         isAiDraft={draft.isAiDraft}
@@ -72,7 +73,6 @@ export function BroadcastEditorSection({
         lastTemplate={lastTemplate}
         serverMissingFields={serverMissingFields}
         error={templateError}
-        onSwitchToManualTemplate={onSwitchToManualTemplate}
       />
 
       <div className="space-y-4">

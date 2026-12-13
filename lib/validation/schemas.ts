@@ -31,6 +31,7 @@ export const broadcastCategorySchema = z.enum([
   "checkin_request",
   "evacuation_instruction",
   "post_change",
+  "aid_info",
 ]);
 
 export function hasDisallowedPlaceholder(value: string): boolean {
@@ -62,23 +63,50 @@ export function hasDecimalCoordinate(value: string): boolean {
   return /-?\d{1,3}\.\d{3,}/.test(value);
 }
 
-export const aiAnalyzeRequestSchema = z.object({
+const aiScopeShape = {
   kabupatenId: z.string().trim().min(1),
   kecamatanId: z.string().trim().min(1),
   useRadiusFilter: z.boolean(),
   radiusKm: z.number().min(1).max(100),
-  radiusCenterLat: z.number().min(-90).max(90),
-  radiusCenterLng: z.number().min(-180).max(180),
+  radiusCenterLat: z.number().finite().min(-90).max(90).nullable(),
+  radiusCenterLng: z.number().finite().min(-180).max(180).nullable(),
   faultMode: z
     .enum(["normal", "loading", "error", "empty", "magma_down"])
     .optional(),
-});
+};
+
+function validateRadiusCenterWhenActive(
+  data: {
+    useRadiusFilter: boolean;
+    radiusCenterLat: number | null;
+    radiusCenterLng: number | null;
+  },
+  ctx: z.RefinementCtx
+): void {
+  if (
+    data.useRadiusFilter &&
+    (data.radiusCenterLat === null || data.radiusCenterLng === null)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["radiusCenterLat"],
+      message: "Koordinat pusat radius wajib valid saat filter radius aktif.",
+    });
+  }
+}
+
+export const aiAnalyzeRequestSchema = z
+  .object(aiScopeShape)
+  .superRefine(validateRadiusCenterWhenActive);
 
 export type AiAnalyzeRequestInput = z.infer<typeof aiAnalyzeRequestSchema>;
 
-export const aiTemplateRequestSchema = aiAnalyzeRequestSchema.extend({
-  category: broadcastCategorySchema,
-});
+export const aiTemplateRequestSchema = z
+  .object({
+    ...aiScopeShape,
+    category: broadcastCategorySchema,
+  })
+  .superRefine(validateRadiusCenterWhenActive);
 
 export type AiTemplateRequestInput = z.infer<typeof aiTemplateRequestSchema>;
 
@@ -140,63 +168,6 @@ export const aiBroadcastTemplateSchema = z.object({
 export type AiBroadcastTemplateOutput = z.infer<
   typeof aiBroadcastTemplateSchema
 >;
-
-export const broadcastPayloadSchema = z
-  .object({
-    internalTitle: z
-      .string()
-      .trim()
-      .min(3, "Judul internal minimal 3 karakter.")
-      .max(80, "Judul internal maksimal 80 karakter."),
-    category: broadcastCategorySchema,
-    messageBody: z
-      .string()
-      .trim()
-      .min(10, "Isi pesan SMS minimal 10 karakter.")
-      .max(459, "Panjang pesan maksimal 3 segmen SMS (459 karakter)."),
-    regionLabel: z.string().trim().min(2),
-    recipientIds: z
-      .array(z.string().trim().min(1))
-      .max(25, "Batas maksimal 25 penerima per batch."),
-    includeStaleGps: z.boolean(),
-    simulateGatewayOffline: z.boolean().optional(),
-    isAiDraft: z.boolean().optional(),
-    aiDraftConfirmed: z.boolean().optional(),
-    smokeTest: z.boolean().optional(),
-    smokeTestPhone: z.string().trim().optional(),
-    clientRequestId: z.string().trim().min(8).max(64).optional(),
-  })
-  .superRefine((data, ctx) => {
-    if (!data.smokeTest && data.recipientIds.length < 1) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["recipientIds"],
-        message: "Minimal harus ada 1 penerima valid.",
-      });
-    }
-    if (
-      data.smokeTest &&
-      (!data.smokeTestPhone || data.smokeTestPhone.trim().length === 0)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["smokeTestPhone"],
-        message: "Nomor tujuan uji terbatas wajib diisi.",
-      });
-    }
-  });
-
-export type BroadcastPayloadInput = z.infer<typeof broadcastPayloadSchema>;
-
-export const broadcastResendSchema = z.object({
-  batchId: z.string().trim().min(1),
-  recipientIds: z
-    .array(z.string().trim().min(1))
-    .min(1, "Minimal 1 penerima gagal harus dipilih.")
-    .max(25, "Batas maksimal 25 penerima per pengiriman ulang."),
-});
-
-export type BroadcastResendInput = z.infer<typeof broadcastResendSchema>;
 
 export const piiSafeDynamicKnowledgeSchema = z
   .object({

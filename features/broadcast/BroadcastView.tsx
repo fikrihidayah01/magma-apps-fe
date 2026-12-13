@@ -5,8 +5,8 @@ import { AmbientGlassBackdrop } from "@/components/ui/AmbientGlassBackdrop";
 import { ArrowUpRightIcon } from "@/components/ui/Icons";
 import { RegionScopeControls } from "@/components/ui/RegionScopeControls";
 import { AiEvacuationAnalysisPanel } from "@/features/broadcast/components/AiEvacuationAnalysisPanel";
-import { BroadcastEditorSection } from "@/features/broadcast/components/AiTemplateGeneratorBar";
 import { BroadcastConfirmModal } from "@/features/broadcast/components/BroadcastConfirmModal";
+import { BroadcastEditorSection } from "@/features/broadcast/components/BroadcastEditorSection";
 import { BroadcastTargetPreviewSection } from "@/features/broadcast/components/BroadcastTargetPreviewSection";
 import { LatestBatchSummaryCard } from "@/features/broadcast/components/LatestBatchSummaryCard";
 import { useBroadcastController } from "@/features/broadcast/useBroadcastController";
@@ -54,25 +54,28 @@ export function BroadcastView() {
         />
       </section>
 
-      {c.previewExpired ? (
+      {c.bePreviewExpired ? (
         <section
           role="alert"
           className="cuak-liquid-glass cuak-glass-tone-warn flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
         >
           <div>
             <h2 className="text-sm font-bold text-status-warn">
-              Preview target kedaluwarsa karena cakupan filter berubah
+              Preview target backend sudah kedaluwarsa (batas 5 menit)
             </h2>
             <p className="mt-0.5 text-xs text-ink">
-              Perbarui preview target sebelum tombol kirim diaktifkan kembali agar jumlah penerima sesuai filter terbaru.
+              Perbarui preview backend sebelum mengirim batch agar daftar penerima dan batas validitas tetap akurat.
             </p>
           </div>
           <button
             type="button"
-            onClick={c.confirmLocalPreview}
-            className="cuak-liquid-btn min-h-11 shrink-0 px-4 py-2 text-xs font-semibold text-status-warn hover:text-navy"
+            disabled={c.previewLoading}
+            onClick={() => {
+              void c.requestBackendPreview();
+            }}
+            className="cuak-liquid-btn min-h-11 shrink-0 px-4 py-2 text-xs font-semibold text-status-warn hover:text-navy disabled:opacity-50"
           >
-            Perbarui Preview Target
+            {c.previewLoading ? "Menghitung..." : "Perbarui Preview Backend"}
           </button>
         </section>
       ) : null}
@@ -91,11 +94,10 @@ export function BroadcastView() {
 
       <div className="grid gap-6 lg:grid-cols-5">
         <BroadcastTargetPreviewSection
-          targetAnalysis={c.targetAnalysis}
           includeStaleGps={c.includeStaleGps}
           onToggleIncludeStaleGps={c.setIncludeStaleGps}
-          backendMode={c.backendMode}
           bePreview={c.bePreview}
+          bePreviewExpired={c.bePreviewExpired}
           previewLoading={c.previewLoading}
           previewError={c.previewError}
           onRequestBackendPreview={() => {
@@ -104,6 +106,8 @@ export function BroadcastView() {
         />
 
         <BroadcastEditorSection
+          modeTab={c.modeTab}
+          onChangeModeTab={c.handleChangeModeTab}
           draft={c.draft}
           readiness={c.templateReadiness}
           generating={c.generatingTemplate}
@@ -116,7 +120,6 @@ export function BroadcastView() {
           canOpenReview={c.canOpenReview}
           onSelectCategory={c.handleSelectCategory}
           onGenerateAi={c.handleGenerateAiTemplate}
-          onSwitchToManualTemplate={c.handleSwitchManualTemplate}
           onChangeTitle={(value) =>
             c.setDraft((prev) => ({
               ...prev,
@@ -143,6 +146,7 @@ export function BroadcastView() {
           isBackendBatch={c.latestBatchIsBackend}
           backendStatus={c.latestBatchStatus}
           pollingStatus={c.pollingLatest}
+          pollError={c.pollError}
           onPollStatus={c.pollLatestBatch}
         />
       ) : null}
@@ -150,14 +154,13 @@ export function BroadcastView() {
       <BroadcastConfirmModal
         open={c.reviewModalOpen}
         activeRegionLabel={c.effectiveRegionLabel}
-        targetCount={c.targetAnalysis.validUniqueTargets.length}
         segments={c.segments}
         messageBody={c.draft.messageBody}
         isAiDraft={c.draft.isAiDraft}
         aiDraftConfirmed={c.draft.aiDraftConfirmed}
+        includeStaleGps={c.includeStaleGps}
         submitting={c.submitting}
         submitError={c.submitError}
-        backendMode={c.backendMode}
         bePreview={c.modalBePreview}
         bePreviewExpired={c.bePreviewExpired}
         onChangeAiDraftConfirmed={(checked) =>

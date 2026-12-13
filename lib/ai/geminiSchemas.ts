@@ -9,6 +9,7 @@ const CATEGORY_ENUM = [
   "checkin_request",
   "evacuation_instruction",
   "post_change",
+  "aid_info",
 ];
 
 export const EVACUATION_ANALYSIS_RESPONSE_SCHEMA: Schema = {

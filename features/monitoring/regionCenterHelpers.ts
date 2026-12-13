@@ -1,5 +1,5 @@
+import { extractGeoJsonBounds } from "@/lib/api/mappers/operatorGeoJsonHelpers";
 import { extractGeoJsonCenter } from "@/lib/api/mappers/operatorMappers";
-import { OPERATIONAL_REGIONS } from "@/lib/data/operatorRegions";
 import { isValidCoordinatePair } from "@/lib/geo/distanceCalc";
 import type {
   FamilyMemberRecord,
@@ -9,8 +9,8 @@ import type {
 } from "@/types/cuak";
 
 export function resolveRegionBoundaryOrCenter(region: {
-  centerLat?: number;
-  centerLng?: number;
+  centerLat?: number | null;
+  centerLng?: number | null;
   boundary?: unknown;
 }): [number, number] | null {
   if (region.boundary != null) {
@@ -120,14 +120,68 @@ export function getRegionCenterPoint(
     );
   }
 
-  return resolveFromRegions(kabupatenId, kecamatanId, OPERATIONAL_REGIONS, false);
+  return null;
+}
+
+function pushRegionBoundaryCorners(
+  region: { boundary?: unknown },
+  points: [number, number][]
+): boolean {
+  if (region.boundary == null) return false;
+  const bounds = extractGeoJsonBounds(region.boundary);
+  if (!bounds) return false;
+  points.push([bounds.minLat, bounds.minLng], [bounds.maxLat, bounds.maxLng]);
+  return true;
+}
+
+function collectBoundaryFitPoints(
+  kabupatenId: string,
+  kecamatanId: string,
+  allowedRegions: readonly KabupatenOption[],
+  points: [number, number][]
+): void {
+  if (kecamatanId !== "all") {
+    for (const region of allowedRegions) {
+      const kec = region.kecamatan.find((item) => item.id === kecamatanId);
+      if (kec) {
+        if (pushRegionBoundaryCorners(kec, points)) return;
+        if (isValidCoordinatePair(kec.centerLat, kec.centerLng)) {
+          points.push([kec.centerLat as number, kec.centerLng as number]);
+          return;
+        }
+      }
+    }
+  }
+
+  if (kabupatenId !== "all") {
+    const kab = allowedRegions.find((region) => region.id === kabupatenId);
+    if (kab) {
+      const addedKab = pushRegionBoundaryCorners(kab, points);
+      if (!addedKab) {
+        for (const kec of kab.kecamatan) {
+          pushRegionBoundaryCorners(kec, points);
+        }
+      }
+      return;
+    }
+  }
+
+  for (const kab of allowedRegions) {
+    const addedKab = pushRegionBoundaryCorners(kab, points);
+    if (!addedKab) {
+      for (const kec of kab.kecamatan) {
+        pushRegionBoundaryCorners(kec, points);
+      }
+    }
+  }
 }
 
 export function collectScopeFitPoints(params: {
   members: readonly FamilyMemberRecord[];
   hazards: readonly MagmaHazardRecord[];
   filter: RegionFilterState;
-  showLocalFallbackHazards: boolean;
+  showScopedHazards?: boolean;
+  showLocalFallbackHazards?: boolean;
   allowedRegions?: readonly KabupatenOption[];
 }): [number, number][] {
   const points: [number, number][] = [];
@@ -146,12 +200,23 @@ export function collectScopeFitPoints(params: {
 
   if (
     params.filter.useRadiusFilter &&
+    params.filter.radiusCenterLat !== null &&
+    params.filter.radiusCenterLng !== null &&
     isValidCoordinatePair(
       params.filter.radiusCenterLat,
       params.filter.radiusCenterLng
     )
   ) {
     points.push([params.filter.radiusCenterLat, params.filter.radiusCenterLng]);
+  }
+
+  if (params.allowedRegions && params.allowedRegions.length > 0) {
+    collectBoundaryFitPoints(
+      params.filter.kabupatenId,
+      params.filter.kecamatanId,
+      params.allowedRegions,
+      points
+    );
   }
 
   const regionCenter = getRegionCenterPoint(
@@ -163,7 +228,9 @@ export function collectScopeFitPoints(params: {
     points.push(regionCenter);
   }
 
-  if (points.length === 0 && params.showLocalFallbackHazards) {
+  const includeHazards =
+    params.showScopedHazards ?? params.showLocalFallbackHazards ?? false;
+  if (points.length === 0 && includeHazards) {
     for (const hazard of params.hazards) {
       if (isValidCoordinatePair(hazard.latitude, hazard.longitude)) {
         points.push([hazard.latitude, hazard.longitude]);

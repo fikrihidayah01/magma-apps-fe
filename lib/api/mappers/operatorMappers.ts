@@ -1,4 +1,8 @@
 import type { BackendOperatorRegion } from "@/lib/auth/backendSchemas";
+import {
+  extractGeoJsonCenter,
+  findRegionForCoordinate,
+} from "@/lib/api/mappers/operatorGeoJsonHelpers";
 import type {
   BackendHazardFeed, BackendHazardItem, BackendHazardLayersPayload,
   BackendMonitoringCounts, BackendMonitoringDashboardPayload,
@@ -15,7 +19,7 @@ import type {
   OperatorMapSnapshot, OperatorMonitoringCounts, SafetyStatus,
 } from "@/types/cuak";
 
-const FALLBACK_CENTER = { lat: -8.133, lng: 112.978 };
+export { extractGeoJsonCenter };
 
 export function mapLocationFreshness(value: string): LocationFreshness {
   if (value === "fresh" || value === "current") return "current";
@@ -35,71 +39,6 @@ export function mapSafetyStatus(value: string): SafetyStatus {
   return "unconfirmed";
 }
 
-function collectGeoJsonPoints(
-  coords: unknown,
-  b: { minLat: number; maxLat: number; minLng: number; maxLng: number; count: number }
-): void {
-  if (!Array.isArray(coords) || coords.length === 0) return;
-  if (typeof coords[0] === "number" && typeof coords[1] === "number") {
-    const [lng, lat] = coords as [number, number];
-    if (Number.isFinite(lng) && Number.isFinite(lat) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
-      b.minLat = Math.min(b.minLat, lat);
-      b.maxLat = Math.max(b.maxLat, lat);
-      b.minLng = Math.min(b.minLng, lng);
-      b.maxLng = Math.max(b.maxLng, lng);
-      b.count += 1;
-    }
-    return;
-  }
-  for (const child of coords) collectGeoJsonPoints(child, b);
-}
-
-export function extractGeoJsonCenter(boundary: unknown): { lat: number; lng: number } | null {
-  if (!boundary || typeof boundary !== "object") return null;
-  const typed = boundary as { type?: unknown; coordinates?: unknown };
-  if (typed.type !== "MultiPolygon" && typed.type !== "Polygon") return null;
-  const b = { minLat: Infinity, maxLat: -Infinity, minLng: Infinity, maxLng: -Infinity, count: 0 };
-  collectGeoJsonPoints(typed.coordinates, b);
-  if (b.count === 0) return null;
-  return {
-    lat: Number(((b.minLat + b.maxLat) / 2).toFixed(6)),
-    lng: Number(((b.minLng + b.maxLng) / 2).toFixed(6)),
-  };
-}
-
-function isPointInRing(lng: number, lat: number, ring: unknown): boolean {
-  if (!Array.isArray(ring) || ring.length < 3) return false;
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[i] as unknown[];
-    const b = ring[j] as unknown[];
-    if (!Array.isArray(a) || !Array.isArray(b)) continue;
-    const [xi, yi, xj, yj] = [a[0], a[1], b[0], b[1]];
-    if (typeof xi !== "number" || typeof yi !== "number" || typeof xj !== "number" || typeof yj !== "number") continue;
-    if ((yi > lat !== yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
-function isPointInPoly(lng: number, lat: number, poly: unknown): boolean {
-  if (!Array.isArray(poly) || poly.length === 0 || !isPointInRing(lng, lat, poly[0])) return false;
-  return poly.slice(1).every((hole) => !isPointInRing(lng, lat, hole));
-}
-
-function findRegionForCoordinate(lat: number, lng: number, regions: BackendOperatorRegion[]): BackendOperatorRegion | null {
-  for (const r of regions) {
-    if (r.level !== "district" || !r.boundary || typeof r.boundary !== "object") continue;
-    const geo = r.boundary as { type?: unknown; coordinates?: unknown };
-    if (geo.type === "Polygon" && isPointInPoly(lng, lat, geo.coordinates)) return r;
-    if (geo.type === "MultiPolygon" && Array.isArray(geo.coordinates) && geo.coordinates.some((p) => isPointInPoly(lng, lat, p))) {
-      return r;
-    }
-  }
-  return null;
-}
-
 function formatFallbackParentName(groupKey: string, districtNames: string[]): string {
   if (groupKey.startsWith("kab-") || groupKey.startsWith("city-")) {
     const tail = groupKey.replace(/^(kab|city)-/, "").replace(/[-_]+/g, " ");
@@ -108,11 +47,20 @@ function formatFallbackParentName(groupKey: string, districtNames: string[]): st
   return districtNames.length > 0 ? `Wilayah Tugas (${districtNames.slice(0, 2).join(", ")})` : `Wilayah ${groupKey}`;
 }
 
-function averageCenters(items: Array<{ centerLat: number; centerLng: number }>): { lat: number; lng: number } {
-  if (items.length === 0) return FALLBACK_CENTER;
+function averageCenters(
+  items: Array<{ centerLat: number | null; centerLng: number | null }>
+): { lat: number; lng: number } | null {
+  const valid = items.filter(
+    (i): i is { centerLat: number; centerLng: number } =>
+      i.centerLat !== null &&
+      i.centerLng !== null &&
+      Number.isFinite(i.centerLat) &&
+      Number.isFinite(i.centerLng)
+  );
+  if (valid.length === 0) return null;
   return {
-    lat: Number((items.reduce((acc, i) => acc + i.centerLat, 0) / items.length).toFixed(6)),
-    lng: Number((items.reduce((acc, i) => acc + i.centerLng, 0) / items.length).toFixed(6)),
+    lat: Number((valid.reduce((acc, i) => acc + i.centerLat, 0) / valid.length).toFixed(6)),
+    lng: Number((valid.reduce((acc, i) => acc + i.centerLng, 0) / valid.length).toFixed(6)),
   };
 }
 
@@ -124,12 +72,12 @@ export function mapBackendRegionsToKabupatenOptions(regions: BackendOperatorRegi
   const orphans = new Map<string, { districts: KecamatanOption[]; dataMode: "live" | "simulation" }>();
 
   for (const d of districts) {
-    const center = extractGeoJsonCenter(d.boundary) ?? FALLBACK_CENTER;
+    const center = extractGeoJsonCenter(d.boundary);
     const opt: KecamatanOption = {
       id: d.id,
       name: d.name,
-      centerLat: center.lat,
-      centerLng: center.lng,
+      centerLat: center?.lat ?? null,
+      centerLng: center?.lng ?? null,
       parentId: d.parent_id,
       ...(d.boundary != null ? { boundary: d.boundary } : {}),
     };
@@ -152,8 +100,8 @@ export function mapBackendRegionsToKabupatenOptions(regions: BackendOperatorRegi
       id: c.id,
       name: c.name,
       province: c.source,
-      centerLat: center.lat,
-      centerLng: center.lng,
+      centerLat: center?.lat ?? null,
+      centerLng: center?.lng ?? null,
       kecamatan: kecList,
       dataMode: c.data_mode,
       ...(c.boundary != null ? { boundary: c.boundary } : {}),
@@ -166,8 +114,8 @@ export function mapBackendRegionsToKabupatenOptions(regions: BackendOperatorRegi
       id: key,
       name: formatFallbackParentName(key, g.districts.map((d) => d.name)),
       province: "",
-      centerLat: avg.lat,
-      centerLng: avg.lng,
+      centerLat: avg?.lat ?? null,
+      centerLng: avg?.lng ?? null,
       kecamatan: g.districts,
       dataMode: g.dataMode,
     });

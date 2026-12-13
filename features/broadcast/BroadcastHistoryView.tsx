@@ -1,26 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AmbientGlassBackdrop } from "@/components/ui/AmbientGlassBackdrop";
-import {
-  ArrowUpRightIcon,
-  RefreshSpinIcon,
-  SosBeaconIcon,
-} from "@/components/ui/Icons";
-import { Select } from "@/components/ui/Select";
-import { EmptyPanel } from "@/components/ui/StateViews";
+import { ArrowUpRightIcon, RefreshSpinIcon, SosBeaconIcon } from "@/components/ui/Icons";
+import { EmptyPanel, ErrorPanel, LoadingPanel } from "@/components/ui/StateViews";
 import { isUuidString } from "@/features/broadcast/broadcastBackendUtils";
+import { reconcileBroadcastBatches } from "@/features/broadcast/broadcastEditorUtils";
 import {
-  getFailedRecipientIds,
-  reconcileBroadcastBatches,
-} from "@/features/broadcast/broadcastEditorUtils";
+  filterBroadcastBatches,
+  hydrateAndRecoverStoredBatches,
+  loadStoredBatchRefs,
+  mergeBatchRecoveryMeta,
+  saveStoredBatchRef,
+  toStoredBatchRef,
+  type BroadcastHistoryStatusFilter,
+} from "@/features/broadcast/broadcastHistoryUtils";
 import { BroadcastBatchCard } from "@/features/broadcast/components/BroadcastBatchCard";
-import { BroadcastResendModal } from "@/features/broadcast/components/BroadcastResendModal";
+import { BroadcastHistoryToolbar } from "@/features/broadcast/components/BroadcastHistoryToolbar";
 import {
   listBroadcastBatchesWithMeta,
   pollBatchStatus,
-  resendFailedRecipients,
   toBroadcastServiceError,
 } from "@/features/broadcast/services/broadcastAiService";
 import { useConsole } from "@/features/console/ConsoleContext";
@@ -30,30 +30,27 @@ import type { BroadcastBatchRecord } from "@/types/cuak";
 const PAGE_SIZE = 4;
 
 export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean }) {
-  const { dataSource, broadcastBatches, addBroadcastBatch, updateBroadcastBatch } =
+  const { operator, broadcastBatches, addBroadcastBatch, updateBroadcastBatch } =
     useConsole();
-  const [backendMode, setBackendMode] = useState(dataSource === "live");
   const [backendStatusById, setBackendStatusById] = useState<
     Record<string, BackendBroadcastBatch["status"]>
   >({});
-  const [statusFilter, setStatusFilter] = useState<"all" | "has_failed" | "clean">(
-    "all"
-  );
+  const [statusFilter, setStatusFilter] =
+    useState<BroadcastHistoryStatusFilter>("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [lookupBatchId, setLookupBatchId] = useState("");
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(
     broadcastBatches[0]?.id ?? null
   );
-  const [resendTargetBatch, setResendTargetBatch] =
-    useState<BroadcastBatchRecord | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
 
   const [syncingList, setSyncingList] = useState(true);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [pollingBatchIds, setPollingBatchIds] = useState<Record<string, boolean>>(
-    {}
-  );
+  const [pollingBatchIds, setPollingBatchIds] = useState<Record<string, boolean>>({});
   const [pollErrors, setPollErrors] = useState<Record<string, string | null>>({});
-  const [resending, setResending] = useState(false);
-  const [resendError, setResendError] = useState<string | null>(null);
 
   const batchesRef = useRef(broadcastBatches);
   useEffect(() => {
@@ -66,106 +63,94 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
         batchesRef.current,
         serverBatches
       );
-      for (const batch of toUpdate) {
-        updateBroadcastBatch(batch);
-      }
-      for (const batch of [...toAdd].reverse()) {
-        addBroadcastBatch(batch);
-      }
+      for (const batch of toUpdate) updateBroadcastBatch(batch);
+      for (const batch of [...toAdd].reverse()) addBroadcastBatch(batch);
     },
     [addBroadcastBatch, updateBroadcastBatch]
+  );
+
+  const runRecoverySync = useCallback(
+    () =>
+      hydrateAndRecoverStoredBatches({
+        operatorId: operator.id,
+        listBatches: listBroadcastBatchesWithMeta,
+        pollBatch: pollBatchStatus,
+        getErrorStatus: (err) => toBroadcastServiceError(err, "").status,
+      }),
+    [operator.id]
   );
 
   const syncFromServer = useCallback(async () => {
     setSyncingList(true);
     setSyncError(null);
-
     try {
-      const res = await listBroadcastBatchesWithMeta();
-      setBackendMode(res.backendMode);
-      applyServerBatches(res.batches);
+      const { batches, nextStatuses } = await runRecoverySync();
+      applyServerBatches(batches);
+      if (Object.keys(nextStatuses).length > 0) {
+        setBackendStatusById((prev) => ({ ...prev, ...nextStatuses }));
+      }
     } catch (error: unknown) {
-      const normalized = toBroadcastServiceError(
-        error,
-        "Gagal menyinkronkan riwayat broadcast dari server."
+      setSyncError(
+        toBroadcastServiceError(error, "Gagal menyinkronkan riwayat broadcast dari server.")
+          .message
       );
-      setSyncError(normalized.message);
     } finally {
       setSyncingList(false);
     }
-  }, [applyServerBatches]);
+  }, [applyServerBatches, runRecoverySync]);
 
   useEffect(() => {
     let cancelled = false;
-
     async function loadOnMount() {
       setSyncingList(true);
       setSyncError(null);
       try {
-        const res = await listBroadcastBatchesWithMeta();
+        const { batches, nextStatuses } = await runRecoverySync();
         if (cancelled) return;
-        setBackendMode(res.backendMode);
-        applyServerBatches(res.batches);
+        applyServerBatches(batches);
+        if (Object.keys(nextStatuses).length > 0) {
+          setBackendStatusById((prev) => ({ ...prev, ...nextStatuses }));
+        }
       } catch (error: unknown) {
         if (cancelled) return;
-        const normalized = toBroadcastServiceError(
-          error,
-          "Gagal menyinkronkan riwayat broadcast dari server."
+        setSyncError(
+          toBroadcastServiceError(error, "Gagal menyinkronkan riwayat broadcast dari server.")
+            .message
         );
-        setSyncError(normalized.message);
       } finally {
-        if (!cancelled) {
-          setSyncingList(false);
-        }
+        if (!cancelled) setSyncingList(false);
       }
     }
-
     void loadOnMount();
     return () => {
       cancelled = true;
     };
-  }, [applyServerBatches]);
+  }, [applyServerBatches, runRecoverySync]);
 
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !resending) {
-        setResendTargetBatch(null);
-      }
-    }
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [resending]);
+  const visibleBatches = useMemo(
+    () => broadcastBatches.filter((batch) => isUuidString(batch.id)),
+    [broadcastBatches]
+  );
+  const filteredBatches = useMemo(
+    () => filterBroadcastBatches(visibleBatches, { statusFilter, dateFrom, dateTo }),
+    [visibleBatches, statusFilter, dateFrom, dateTo]
+  );
 
-  const effectiveBackendMode = backendMode || dataSource === "live";
-
-  const visibleBatches = useMemo(() => {
-    if (!effectiveBackendMode) return broadcastBatches;
-    return broadcastBatches.filter((batch) => !batch.id.startsWith("BATCH-SIM-"));
-  }, [broadcastBatches, effectiveBackendMode]);
-
-  const filteredBatches = useMemo(() => {
-    return visibleBatches.filter((batch) => {
-      if (statusFilter === "has_failed") return batch.summary.failed > 0;
-      if (statusFilter === "clean") return batch.summary.failed === 0;
-      return true;
-    });
-  }, [visibleBatches, statusFilter]);
-
+  const hasActiveFilter = statusFilter !== "all" || dateFrom !== "" || dateTo !== "";
   const totalPages = Math.max(1, Math.ceil(filteredBatches.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
-  const paginated = filteredBatches.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE
-  );
+  const paginated = filteredBatches.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   async function handlePollStatus(batchId: string) {
     if (pollingBatchIds[batchId]) return;
     setPollingBatchIds((prev) => ({ ...prev, [batchId]: true }));
     setPollErrors((prev) => ({ ...prev, [batchId]: null }));
-
     try {
       const response = await pollBatchStatus(batchId);
-      updateBroadcastBatch(response.batch);
+      const ref = loadStoredBatchRefs(operator.id).find((r) => r.id === batchId);
+      const merged = mergeBatchRecoveryMeta(response.batch, ref);
+      saveStoredBatchRef(operator.id, toStoredBatchRef(merged));
+      updateBroadcastBatch(merged);
       if (response.backendBatch) {
         const nextStatus = response.backendBatch.status;
         setBackendStatusById((prev) => ({ ...prev, [batchId]: nextStatus }));
@@ -174,49 +159,59 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
         setPollErrors((prev) => ({ ...prev, [batchId]: response.pollError ?? null }));
       }
     } catch (error: unknown) {
-      const normalized = toBroadcastServiceError(
-        error,
-        "Gagal memeriksa status terbaru dari gateway."
-      );
-      setPollErrors((prev) => ({ ...prev, [batchId]: normalized.message }));
+      setPollErrors((prev) => ({
+        ...prev,
+        [batchId]: toBroadcastServiceError(error, "Gagal memeriksa status terbaru dari gateway.").message,
+      }));
     } finally {
       setPollingBatchIds((prev) => ({ ...prev, [batchId]: false }));
     }
   }
 
-  async function handleConfirmResendFailed() {
-    if (!resendTargetBatch || resending) return;
-    const failedIds = getFailedRecipientIds(resendTargetBatch);
-    if (failedIds.length === 0) {
-      setResendError("Tidak ada penerima berstatus gagal definitif pada batch ini.");
+  async function handleLookupBatch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = lookupBatchId.trim();
+    if (!isUuidString(trimmed)) {
+      setLookupError("Masukkan UUID batch broadcast yang valid.");
       return;
     }
-
-    setResending(true);
-    setResendError(null);
-
+    if (lookupLoading) return;
+    setLookupLoading(true);
+    setLookupError(null);
     try {
-      const updatedBatch = await resendFailedRecipients(
-        resendTargetBatch.id,
-        failedIds
-      );
-      updateBroadcastBatch(updatedBatch);
-      setResendTargetBatch(null);
+      const response = await pollBatchStatus(trimmed);
+      const ref = loadStoredBatchRefs(operator.id).find((r) => r.id === trimmed);
+      const merged = mergeBatchRecoveryMeta(response.batch, ref);
+      saveStoredBatchRef(operator.id, toStoredBatchRef(merged));
+      applyServerBatches([merged]);
+      if (response.backendBatch) {
+        const nextStatus = response.backendBatch.status;
+        setBackendStatusById((prev) => ({ ...prev, [merged.id]: nextStatus }));
+      }
+      setExpandedBatchId(merged.id);
+      setCurrentPage(1);
+      setLookupBatchId("");
     } catch (error: unknown) {
-      const normalized = toBroadcastServiceError(
-        error,
-        "Gagal mengirim ulang penerima yang gagal."
+      setLookupError(
+        toBroadcastServiceError(
+          error,
+          "Batch dengan UUID tersebut tidak ditemukan atau di luar cakupan wilayah Anda."
+        ).message
       );
-      setResendError(normalized.message);
     } finally {
-      setResending(false);
+      setLookupLoading(false);
     }
   }
 
-  const filterSelectId = embedded
-    ? "embedded-history-status-filter"
-    : "history-status-filter";
+  function handleResetFilters() {
+    setStatusFilter("all");
+    setDateFrom("");
+    setDateTo("");
+    setCurrentPage(1);
+  }
+
   const HeadingTag = embedded ? "h2" : "h1";
+  const idPrefix = embedded ? "embedded-history" : "history";
 
   return (
     <div className="relative space-y-6">
@@ -228,7 +223,7 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
             Riwayat &amp; Status Pengiriman Broadcast
           </HeadingTag>
           <p className="mt-1 text-sm text-muted">
-            Log audit setiap batch SMS dan status gateway. Pengiriman ulang hanya diizinkan pada mode gateway lokal untuk penerima gagal definitif.
+            Log audit setiap batch SMS dan status pengiriman dari backend. Gunakan pemeriksaan batch UUID untuk memulihkan status batch terdahulu.
           </p>
         </div>
 
@@ -255,55 +250,78 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
         </div>
       </div>
 
-      {syncError ? (
+      {syncError && visibleBatches.length > 0 ? (
         <div
           role="alert"
           className="cuak-liquid-glass cuak-glass-tone-warn flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs text-ink"
         >
           <div className="flex items-start gap-2">
             <SosBeaconIcon className="mt-0.5 h-4 w-4 shrink-0 text-status-warn" />
-            <span>{syncError} Data riwayat lokal yang sudah dimuat tetap ditampilkan.</span>
+            <span>{syncError} Data riwayat yang sudah dimuat tetap ditampilkan.</span>
           </div>
           <button
             type="button"
             onClick={syncFromServer}
-            className="cuak-liquid-btn min-h-10 px-3.5 text-xs font-semibold text-status-warn hover:text-navy"
+            className="cuak-liquid-btn min-h-11 px-3.5 text-xs font-semibold text-status-warn hover:text-navy"
           >
             Coba Sinkronkan Lagi
           </button>
         </div>
       ) : null}
 
-      <section className="cuak-liquid-glass relative z-20 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label htmlFor={filterSelectId} className="text-xs font-semibold text-navy">
-            Filter Hasil Batch
-          </label>
-          <Select<"all" | "has_failed" | "clean">
-            id={filterSelectId}
-            value={statusFilter}
-            options={[
-              { value: "all", label: `Semua Batch (${visibleBatches.length})` },
-              { value: "has_failed", label: "Memiliki Penerima Gagal" },
-              { value: "clean", label: "Tanpa Kegagalan" },
-            ]}
-            onChange={(value) => {
-              setStatusFilter(value);
-              setCurrentPage(1);
-            }}
-            variant="glass"
-            className="w-full sm:w-64"
-          />
-        </div>
-      </section>
+      <BroadcastHistoryToolbar
+        idPrefix={idPrefix}
+        totalCount={visibleBatches.length}
+        filteredCount={filteredBatches.length}
+        statusFilter={statusFilter}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onChangeStatusFilter={(value) => {
+          setStatusFilter(value);
+          setCurrentPage(1);
+        }}
+        onChangeDateFrom={(value) => {
+          setDateFrom(value);
+          setCurrentPage(1);
+        }}
+        onChangeDateTo={(value) => {
+          setDateTo(value);
+          setCurrentPage(1);
+        }}
+        onResetFilters={handleResetFilters}
+        lookupBatchId={lookupBatchId}
+        lookupLoading={lookupLoading}
+        lookupError={lookupError}
+        onChangeLookupBatchId={(value) => {
+          setLookupBatchId(value);
+          if (lookupError) setLookupError(null);
+        }}
+        onSubmitLookup={handleLookupBatch}
+      />
 
-      {paginated.length === 0 ? (
+      {syncingList && visibleBatches.length === 0 ? (
+        <LoadingPanel label="Memuat riwayat broadcast dari server..." />
+      ) : syncError && visibleBatches.length === 0 ? (
+        <ErrorPanel
+          title="Gagal menyinkronkan riwayat broadcast"
+          message={syncError}
+          onRetry={syncFromServer}
+        />
+      ) : paginated.length === 0 ? (
         <EmptyPanel
           variant="glass"
-          title="Belum ada riwayat batch pada filter ini"
-          description="Ubah filter hasil batch atau kirim broadcast baru."
-          actionLabel="Tampilkan Semua Batch"
-          onAction={() => setStatusFilter("all")}
+          title={
+            hasActiveFilter
+              ? "Tidak ada batch yang cocok dengan filter ini"
+              : "Belum ada riwayat batch broadcast pada sesi ini"
+          }
+          description={
+            hasActiveFilter
+              ? "Ubah status atau rentang tanggal WIB, atau reset filter untuk melihat seluruh batch."
+              : "Kirim broadcast baru di halaman Broadcast atau periksa batch terdahulu menggunakan form UUID di atas."
+          }
+          actionLabel={hasActiveFilter ? "Reset Filter" : undefined}
+          onAction={hasActiveFilter ? handleResetFilters : undefined}
         />
       ) : (
         <div className="space-y-4">
@@ -320,10 +338,6 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
                 setExpandedBatchId((prev) => (prev === batch.id ? null : batch.id))
               }
               onPollStatus={handlePollStatus}
-              onOpenResendModal={(target) => {
-                setResendError(null);
-                setResendTargetBatch(target);
-              }}
             />
           ))}
 
@@ -336,7 +350,7 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="cuak-liquid-btn min-h-10 px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
+                className="cuak-liquid-btn min-h-11 px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
               >
                 Sebelumnya
               </button>
@@ -344,7 +358,7 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="cuak-liquid-btn min-h-10 px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
+                className="cuak-liquid-btn min-h-11 px-4 font-semibold text-navy hover:text-primary-strong disabled:pointer-events-none disabled:opacity-45"
               >
                 Berikutnya
               </button>
@@ -352,14 +366,6 @@ export function BroadcastHistoryView({ embedded = false }: { embedded?: boolean 
           </div>
         </div>
       )}
-
-      <BroadcastResendModal
-        batch={resendTargetBatch}
-        resending={resending}
-        resendError={resendError}
-        onClose={() => setResendTargetBatch(null)}
-        onConfirmResend={handleConfirmResendFailed}
-      />
     </div>
   );
 }

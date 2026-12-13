@@ -1,4 +1,5 @@
 import L from "leaflet";
+import { getScopedHazardAttribution } from "@/features/monitoring/regionBoundaryHelpers";
 import { isValidCoordinatePair } from "@/lib/geo/distanceCalc";
 import { formatTimeWib } from "@/lib/geo/hazardMath";
 import {
@@ -218,10 +219,17 @@ function createPopupPill(text: string, color: string, backgroundColor: string) {
 
 export function buildHazardPopupNode(hazard: MagmaHazardRecord): HTMLElement {
   const palette = getHazardPalette(hazard.alertLevel);
+  const attr = getScopedHazardAttribution(hazard);
   const box = makeEl("div", { minWidth: "200px", maxWidth: "260px" });
   const badges = makeEl("div", { display: "flex", flexWrap: "wrap", gap: "4px", marginBottom: "6px" });
   badges.appendChild(createPopupPill(palette.badgeLabel, palette.fg, palette.soft));
-  badges.appendChild(createPopupPill("Referensi Lokal (Non-Resmi)", "#475569", "#f1f5f9"));
+  badges.appendChild(
+    createPopupPill(
+      attr.badgeText,
+      attr.isNonOfficial ? "#475569" : "#111a4a",
+      attr.isNonOfficial ? "#f1f5f9" : "#fff4ee"
+    )
+  );
 
   box.appendChild(badges);
   box.appendChild(makeEl("p", { margin: "0", fontSize: "13px", fontWeight: "700", color: "#111a4a" }, hazard.title));
@@ -261,6 +269,8 @@ export function syncHazardGroup(
     const isSelected = hazard.id === selectedHazardId;
     const palette = getHazardPalette(hazard.alertLevel);
     if (hazard.recommendedRadiusKm !== null && hazard.recommendedRadiusKm > 0) {
+      const attr = getScopedHazardAttribution(hazard);
+      const tip = attr.isNonOfficial ? `${attr.badgeText} (bukan zona resmi MAGMA)` : `${attr.badgeText}: radius referensi ${hazard.recommendedRadiusKm} km`;
       L.circle([hazard.latitude, hazard.longitude], {
         radius: hazard.recommendedRadiusKm * 1000,
         color: palette.fg,
@@ -268,7 +278,7 @@ export function syncHazardGroup(
         fillOpacity: isSelected ? 0.2 : 0.12,
         weight: isSelected ? 2.5 : 1.5,
       })
-        .bindTooltip(createTooltipElement("Referensi Lokal (Non-Resmi), bukan zona resmi MAGMA"))
+        .bindTooltip(createTooltipElement(tip))
         .on("click", (event) => {
           L.DomEvent.stopPropagation(event);
           onSelect(hazard.id);
@@ -336,7 +346,14 @@ export function syncMemberGroup(
 
 export function syncSelectionGroup(group: L.LayerGroup, filter: RegionFilterState): void {
   group.clearLayers();
-  if (!filter.useRadiusFilter || !isValidCoordinatePair(filter.radiusCenterLat, filter.radiusCenterLng)) return;
+  if (
+    !filter.useRadiusFilter ||
+    filter.radiusCenterLat === null ||
+    filter.radiusCenterLng === null ||
+    !isValidCoordinatePair(filter.radiusCenterLat, filter.radiusCenterLng)
+  ) {
+    return;
+  }
   L.circle([filter.radiusCenterLat, filter.radiusCenterLng], {
     radius: filter.radiusKm * 1000,
     color: "#111a4a",

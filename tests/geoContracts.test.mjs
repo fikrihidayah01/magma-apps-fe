@@ -4,11 +4,14 @@ import assert from "node:assert/strict";
 import {
   ALLOWED_VSI_WORKSPACES,
   CARTO_POSITRON_URL,
+  DEFAULT_MAP_CENTER,
+  DEFAULT_MAP_ZOOM,
   VSI_WMS_CATALOG,
   VSI_WMS_ENDPOINT,
   buildVsiWmsTileOptions,
   isValidWorkspaceQualifiedLayer,
 } from "../lib/geo/wmsConfig.ts";
+import { isWithinIndonesiaBounds } from "../lib/geo/indonesiaBounds.ts";
 import { parseCartoTileParams } from "../lib/geo/cartoTileParams.ts";
 import {
   calculateMemberHazardDistances,
@@ -63,6 +66,9 @@ test("WMS Config: endpoint and catalog invariants", () => {
     assert.ok(ALLOWED_VSI_WORKSPACES.includes(spec.workspace));
     assert.equal(spec.qualifiedName, `${spec.workspace}:${spec.layerName}`);
   }
+  assert.deepEqual([...DEFAULT_MAP_CENTER], [-2.5, 118.0]);
+  assert.equal(isWithinIndonesiaBounds(DEFAULT_MAP_CENTER[0], DEFAULT_MAP_CENTER[1]), true);
+  assert.equal(DEFAULT_MAP_ZOOM, 5);
 });
 
 test("WMS Config: isValidWorkspaceQualifiedLayer validation", () => {

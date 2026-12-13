@@ -18,12 +18,6 @@ import {
   mapLocationFreshness,
 } from "@/lib/api/mappers/operatorMappers";
 import {
-  buildSimulationDashboardSnapshot,
-  buildSimulationFamiliesPage,
-  resolveSimulationScope,
-} from "@/lib/api/operatorSimulation";
-import { OPERATOR_PROFILES } from "@/lib/data/simulationDataset";
-import {
   backendHazardLayersPayloadSchema,
   backendMonitoringDashboardPayloadSchema,
   backendMonitoringFamilyDetailPayloadSchema,
@@ -307,29 +301,34 @@ describe("Operator Zod Schemas & DTO Mappers", () => {
     }
   });
 
-  it("supports district-scoped simulation fallback, invalid cursor 422, and safe browser error helpers", () => {
-    const districtSession = {
-      ...OPERATOR_PROFILES.operator_lumajang,
-      allowedKabupatenIds: ["kec-pronojiwo"],
-    };
-    const scope = resolveSimulationScope(districtSession.allowedKabupatenIds);
-    assert.equal(scope.regions.length, 1);
-    assert.equal(scope.regions[0].kecamatan.length, 1);
-    assert.equal(scope.regions[0].kecamatan[0].id, "kec-pronojiwo");
-
-    const dash = buildSimulationDashboardSnapshot({}, districtSession, scope);
-    assert.deepEqual(Object.keys(dash.districts), ["kec-pronojiwo"]);
-    assert.equal(dash.kpi.users, 3);
-
-    const badCursor = buildSimulationFamiliesPage(
-      { limit: 25, status: "all", cursor: "non-existent" },
-      districtSession,
-      scope
-    );
-    assert.equal(badCursor.ok, false);
-    if (!badCursor.ok) {
-      assert.equal(badCursor.status, 422);
-    }
+  it("returns null centers when boundary is null and provides safe browser error helpers", () => {
+    const mappedNullRegions = mapBackendRegionsToKabupatenOptions([
+      {
+        id: "3404",
+        parent_id: null,
+        name: "Kab. Sleman",
+        level: "city",
+        source: "kemendagri",
+        boundary_version: "2024",
+        data_mode: "live",
+        boundary: null,
+      },
+      {
+        id: "340401",
+        parent_id: "3404",
+        name: "Kec. Pakem",
+        level: "district",
+        source: "kemendagri",
+        boundary_version: "2024",
+        data_mode: "live",
+        boundary: null,
+      },
+    ]);
+    assert.equal(mappedNullRegions.length, 1);
+    assert.equal(mappedNullRegions[0].centerLat, null);
+    assert.equal(mappedNullRegions[0].centerLng, null);
+    assert.equal(mappedNullRegions[0].kecamatan[0].centerLat, null);
+    assert.equal(mappedNullRegions[0].kecamatan[0].centerLng, null);
 
     assert.equal(isOperatorRequestAborted(new DOMException("Aborted", "AbortError")), true);
     assert.equal(isOperatorRequestAborted({ name: "CanceledError" }), true);
@@ -340,5 +339,92 @@ describe("Operator Zod Schemas & DTO Mappers", () => {
       "Fallback"
     );
     assert.deepEqual(extracted, { status: 503, message: "Layanan sibuk" });
+  });
+
+  it("enforces GeoJSON nesting depth in extractGeoJsonCenter and mapBackendRegionsToKabupatenOptions", () => {
+    // Reject malformed 1D coordinates under Polygon
+    assert.equal(
+      extractGeoJsonCenter({ type: "Polygon", coordinates: [112.978, -8.133] }),
+      null
+    );
+    // Reject 2D coordinates under Polygon and 3D under MultiPolygon
+    assert.equal(
+      extractGeoJsonCenter({ type: "Polygon", coordinates: [[112.978, -8.133]] }),
+      null
+    );
+    assert.equal(
+      extractGeoJsonCenter({ type: "MultiPolygon", coordinates: [[[112.978, -8.133]]] }),
+      null
+    );
+    assert.equal(
+      extractGeoJsonCenter({ type: "Point", coordinates: [[112.978, -8.133]] }),
+      null
+    );
+
+    const mappedMalformedCity = mapBackendRegionsToKabupatenOptions([
+      {
+        id: "3508",
+        parent_id: null,
+        name: "Kab. Uji",
+        level: "city",
+        source: "kemendagri",
+        boundary_version: "2024",
+        data_mode: "live",
+        boundary: { type: "Polygon", coordinates: [112.978, -8.133] },
+      },
+    ]);
+    assert.equal(mappedMalformedCity[0].centerLat, null);
+    assert.equal(mappedMalformedCity[0].centerLng, null);
+
+    // Accept valid GeoJSON geometries at exact RFC 7946 nesting depth
+    assert.deepEqual(
+      extractGeoJsonCenter({ type: "Point", coordinates: [112.978, -8.133] }),
+      { lat: -8.133, lng: 112.978 }
+    );
+    assert.deepEqual(
+      extractGeoJsonCenter({
+        type: "MultiPoint",
+        coordinates: [[112.9, -8.2], [113.1, -8.0]],
+      }),
+      { lat: -8.1, lng: 113 }
+    );
+    assert.deepEqual(
+      extractGeoJsonCenter({
+        type: "LineString",
+        coordinates: [[112.9, -8.2], [113.1, -8.0]],
+      }),
+      { lat: -8.1, lng: 113 }
+    );
+    assert.deepEqual(
+      extractGeoJsonCenter({
+        type: "MultiLineString",
+        coordinates: [[[112.9, -8.2], [113.1, -8.0]]],
+      }),
+      { lat: -8.1, lng: 113 }
+    );
+    assert.deepEqual(
+      extractGeoJsonCenter({
+        type: "Polygon",
+        coordinates: [[[112.9, -8.2], [113.1, -8.2], [113.1, -8.0], [112.9, -8.2]]],
+      }),
+      { lat: -8.1, lng: 113 }
+    );
+    assert.deepEqual(
+      extractGeoJsonCenter({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [110.431, -7.612] },
+      }),
+      { lat: -7.612, lng: 110.431 }
+    );
+    assert.deepEqual(
+      extractGeoJsonCenter({
+        type: "FeatureCollection",
+        features: [
+          { type: "Feature", geometry: { type: "Point", coordinates: [110.0, -7.0] } },
+          { type: "Feature", geometry: { type: "Point", coordinates: [111.0, -8.0] } },
+        ],
+      }),
+      { lat: -7.5, lng: 110.5 }
+    );
   });
 });

@@ -2,11 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  buildSimulationConsoleSnapshot,
-  detectSimulationSourceMode,
   mergeConsoleBroadcastBatches,
   resolveEffectiveFilter,
-  resolveOperatorDataSource,
   shouldApplyLoadAllMembers,
 } from "@/features/console/consoleDataHelpers";
 import { enrichMemberRegions, fetchOperatorFamilies, fetchOperatorFamilyDetail, toScopedFamilyView } from "@/features/families/services/operatorFamiliesService";
@@ -15,12 +12,9 @@ import { getUniqueMembers } from "@/lib/geo/hazardMath";
 import type { FamilyMemberRecord, KabupatenOption, MagmaHazardRecord, OperatorDashboardSnapshot, OperatorDataSourceMode, OperatorSession, RegionFilterState, ScopedFamilyView } from "@/types/cuak";
 
 export {
-  buildSimulationConsoleSnapshot,
-  detectSimulationSourceMode,
   fetchOperatorFamilyDetail,
   mergeConsoleBroadcastBatches,
   resolveEffectiveFilter,
-  resolveOperatorDataSource,
   shouldApplyLoadAllMembers,
 };
 
@@ -62,12 +56,10 @@ export function useOperatorConsoleData(
   options: { hasCustomCenter?: boolean } = {}
 ): OperatorConsoleDataState {
   const hasCustomCenter = options.hasCustomCenter ?? true;
-  const [simulationOperatorId, setSimulationOperatorId] = useState<string | null>(null);
-  const dataSource = resolveOperatorDataSource(operator.isSimulated, simulationOperatorId === operator.id);
 
   const [liveState, setLiveState] = useState<LiveConsoleState>(EMPTY_LIVE_STATE);
   const scopedLiveState = liveState.operatorId === operator.id ? liveState : EMPTY_LIVE_STATE;
-  const [isLoading, setIsLoading] = useState<boolean>(dataSource === "live");
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isStale, setIsStale] = useState<boolean>(false);
@@ -90,21 +82,15 @@ export function useOperatorConsoleData(
     });
   }, []);
 
-  const simulationData = useMemo(
-    () => (dataSource === "simulation" ? buildSimulationConsoleSnapshot(operator.allowedKabupatenIds, filter, hasCustomCenter) : null),
-    [dataSource, operator.allowedKabupatenIds, filter, hasCustomCenter]
-  );
-
-  const liveEffectiveFilter = useMemo(
+  const effectiveFilter = useMemo(
     () => resolveEffectiveFilter(filter, scopedLiveState.regions, hasCustomCenter),
     [filter, scopedLiveState.regions, hasCustomCenter]
   );
-  const effectiveFilter = simulationData ? simulationData.effectiveFilter : liveEffectiveFilter;
 
   const { kabupatenId, kecamatanId, useRadiusFilter } = effectiveFilter;
   const radiusKm = useRadiusFilter ? effectiveFilter.radiusKm : 8;
-  const radiusCenterLat = useRadiusFilter ? effectiveFilter.radiusCenterLat : -8.133;
-  const radiusCenterLng = useRadiusFilter ? effectiveFilter.radiusCenterLng : 112.978;
+  const radiusCenterLat = useRadiusFilter ? effectiveFilter.radiusCenterLat : null;
+  const radiusCenterLng = useRadiusFilter ? effectiveFilter.radiusCenterLng : null;
   const activeRequestFilter = useMemo<RegionFilterState>(
     () => ({ kabupatenId, kecamatanId, useRadiusFilter, radiusKm, radiusCenterLat, radiusCenterLng }),
     [kabupatenId, kecamatanId, useRadiusFilter, radiusKm, radiusCenterLat, radiusCenterLng]
@@ -122,16 +108,14 @@ export function useOperatorConsoleData(
   }, [mapViewport]);
 
   useEffect(() => {
-    if (dataSource !== "live") return;
     hasLoadedRef.current = false;
     regionsRef.current = [];
     hasHazardLayersRef.current = false;
     mapGenerationRef.current += 1;
     appliedMapGenerationRef.current = 0;
-  }, [dataSource, operator.id]);
+  }, [operator.id]);
 
   useEffect(() => {
-    if (dataSource !== "live") return;
     scopeGenerationRef.current += 1;
     loadMoreControllerRef.current?.abort();
     loadMoreControllerRef.current = null;
@@ -168,10 +152,6 @@ export function useOperatorConsoleData(
           fetchOperatorHazardLayers(signal),
         ]);
         if (signal.aborted) return;
-        if (detectSimulationSourceMode([regionsRes, dashboardRes, mapRes, familiesRes, hazardsRes])) {
-          setSimulationOperatorId(operator.id);
-          return;
-        }
 
         const nextRegions = regionsRes && regionsRes.regions.length > 0 ? regionsRes.regions : regionsRef.current.length > 0 ? regionsRef.current : mapRes.regions;
         if (nextRegions.length > 0) regionsRef.current = nextRegions;
@@ -223,10 +203,10 @@ export function useOperatorConsoleData(
       controller.abort();
       loadMoreControllerRef.current?.abort();
     };
-  }, [dataSource, operator.id, activeRequestFilter, refreshTick]);
+  }, [operator.id, activeRequestFilter, refreshTick]);
 
   useEffect(() => {
-    if (dataSource !== "live" || !mapViewport) return;
+    if (!mapViewport) return;
     const controller = new AbortController();
     const { signal } = controller;
 
@@ -243,10 +223,6 @@ export function useOperatorConsoleData(
           signal
         );
         if (signal.aborted || mapGen !== mapGenerationRef.current) return;
-        if (detectSimulationSourceMode([mapRes])) {
-          setSimulationOperatorId(operator.id);
-          return;
-        }
         const nextRegions = regionsRef.current.length > 0 ? regionsRef.current : mapRes.regions;
         if (regionsRef.current.length === 0 && nextRegions.length > 0) regionsRef.current = nextRegions;
         setLiveState((prev) => {
@@ -275,10 +251,10 @@ export function useOperatorConsoleData(
 
     void refreshViewportMap();
     return () => controller.abort();
-  }, [dataSource, operator.id, mapViewport]);
+  }, [operator.id, mapViewport]);
 
   const loadMoreFamilies = useCallback(async () => {
-    if (dataSource !== "live" || !scopedLiveState.familiesCursor) return;
+    if (!scopedLiveState.familiesCursor) return;
     loadMoreControllerRef.current?.abort();
     const controller = new AbortController();
     loadMoreControllerRef.current = controller;
@@ -296,10 +272,6 @@ export function useOperatorConsoleData(
         controller.signal
       );
       if (controller.signal.aborted || requestGeneration !== scopeGenerationRef.current) return;
-      if (detectSimulationSourceMode([page])) {
-        setSimulationOperatorId(operator.id);
-        return;
-      }
       setLiveState((prev) => {
         const base = prev.operatorId === operator.id ? prev : EMPTY_LIVE_STATE;
         const seen = new Set(base.families.map((item) => item.circle.id));
@@ -320,17 +292,9 @@ export function useOperatorConsoleData(
         setIsRefreshing(false);
       }
     }
-  }, [dataSource, scopedLiveState.familiesCursor, operator.id]);
+  }, [scopedLiveState.familiesCursor, operator.id]);
 
   const uniqueLiveMembers = useMemo(() => getUniqueMembers(scopedLiveState.members), [scopedLiveState.members]);
-
-  if (simulationData) {
-    return {
-      dataSource: "simulation", ...simulationData, dashboardSummary: null, familiesCursor: null,
-      isLoading: false, isRefreshing: false, error: null, isStale: false, lastUpdatedAt: null,
-      loadMoreFamilies, setMapViewport,
-    };
-  }
 
   return {
     dataSource: "live", effectiveFilter, allowedRegions: scopedLiveState.regions,

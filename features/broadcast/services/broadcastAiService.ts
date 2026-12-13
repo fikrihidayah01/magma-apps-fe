@@ -8,7 +8,6 @@ import { apiClient } from "@/lib/api/client";
 import type {
   AiAnalyzeRequestInput,
   AiTemplateRequestInput,
-  BroadcastPayloadInput,
 } from "@/lib/validation/schemas";
 import type {
   AiBroadcastTemplateResult,
@@ -245,23 +244,6 @@ export async function confirmBackendBroadcast(
   }
 }
 
-export async function sendBroadcast(
-  payload: BroadcastPayloadInput
-): Promise<BroadcastBatchRecord> {
-  try {
-    const { data } = await apiClient.post<{ batch: BroadcastBatchRecord }>(
-      "/broadcast",
-      payload
-    );
-    return data.batch;
-  } catch (error: unknown) {
-    throw toBroadcastServiceError(
-      error,
-      "Gagal mengirim permintaan batch broadcast."
-    );
-  }
-}
-
 export async function pollBatchStatus(
   batchId: string
 ): Promise<BroadcastPollResponse> {
@@ -277,27 +259,6 @@ export async function pollBatchStatus(
     throw toBroadcastServiceError(
       error,
       "Gagal memperbarui status pengiriman dari gateway."
-    );
-  }
-}
-
-export async function resendFailedRecipients(
-  batchId: string,
-  recipientIds: string[]
-): Promise<BroadcastBatchRecord> {
-  try {
-    const { data } = await apiClient.post<{ batch: BroadcastBatchRecord }>(
-      "/broadcast/resend",
-      {
-        batchId,
-        recipientIds,
-      }
-    );
-    return data.batch;
-  } catch (error: unknown) {
-    throw toBroadcastServiceError(
-      error,
-      "Gagal mengirim ulang penerima berstatus gagal."
     );
   }
 }

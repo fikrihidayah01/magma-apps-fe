@@ -9,6 +9,7 @@ import {
   SafetyStatusBadge,
 } from "@/components/ui/StatusBadges";
 import type { MagmaCombinedStatus } from "@/features/monitoring/hooks/useMagmaData";
+import { getScopedHazardAttribution } from "@/features/monitoring/regionBoundaryHelpers";
 import { formatTimeWib } from "@/lib/geo/hazardMath";
 import { VSI_WMS_CATALOG } from "@/lib/geo/wmsConfig";
 import type {
@@ -135,7 +136,7 @@ export function HazardInspectorPanel({
               onChange={(e) => onToggleHazardLayer(e.target.checked)}
               className="h-4 w-4 accent-primary-strong"
             />
-            <span>Titik Gunung Api &amp; Gempa MAGMA</span>
+            <span>Titik Bahaya (MAGMA &amp; Gerakan Tanah)</span>
           </label>
 
           <label className="cuak-liquid-glass-sub flex min-h-11 cursor-pointer items-center gap-2 rounded-xl px-3 text-xs font-semibold text-navy">
@@ -300,51 +301,59 @@ export function HazardInspectorPanel({
             </div>
           ))}
 
-          {volcanoCount === 0 && selectedHazard ? (
-            <div className="rounded-xl border border-white/75 bg-white/50 p-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="font-bold text-navy">
-                  Referensi Jarak Lokal (Fallback)
-                </span>
-                <span className="rounded border border-status-stale/30 bg-surface px-1.5 py-0.5 font-mono text-[10px] font-semibold text-status-stale">
-                  Non-Resmi
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] text-muted">
-                Ditampilkan sementara karena titik gunung api MAGMA belum termuat. Bukan zona bahaya resmi MAGMA.
-              </p>
-
-              {scopedHazards.length > 1 ? (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {scopedHazards.map((h) => (
-                    <button
-                      key={h.id}
-                      type="button"
-                      onClick={() => onSelectHazard(h.id)}
-                      className={`min-h-11 rounded-md border px-3 py-1 text-[11px] font-semibold ${
-                        h.id === selectedHazard.id
-                          ? "border-navy bg-navy text-white"
-                          : "border-border bg-surface text-navy hover:border-navy"
-                      }`}
-                    >
-                      {h.title.split(" (")[0]}
-                    </button>
-                  ))}
+          {scopedHazards.length > 0 ? (() => {
+            const activeHazard = selectedHazard ?? scopedHazards[0];
+            const attr = getScopedHazardAttribution(activeHazard);
+            return (
+              <div className="rounded-xl border border-white/75 bg-white/50 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-bold text-navy">
+                    {attr.isNonOfficial
+                      ? "Referensi Jarak Lokal"
+                      : "Feed Bahaya Backend & Gerakan Tanah"}
+                  </span>
+                  <span className="rounded border border-status-stale/30 bg-surface px-1.5 py-0.5 font-mono text-[10px] font-semibold text-navy">
+                    {attr.badgeText}
+                  </span>
                 </div>
-              ) : null}
+                <p className="mt-1 text-[11px] text-muted">
+                  {volcanoCount === 0
+                    ? "Titik gunung api MAGMA belum termuat; menampilkan referensi bahaya terpantau dari backend."
+                    : "Menampilkan titik bahaya dari backend operator (termasuk gerakan tanah/longsor) melengkapi feed MAGMA."}
+                </p>
 
-              <div className="mt-2 space-y-1.5">
-                <MagmaLevelBadge level={selectedHazard.alertLevel} />
-                <p className="text-sm font-semibold text-navy">
-                  {selectedHazard.title}
-                </p>
-                <p className="text-xs text-ink">{selectedHazard.summary}</p>
-                <p className="font-mono text-[11px] text-muted">
-                  Sumber: {selectedHazard.sourceLabel}
-                </p>
+                {scopedHazards.length > 1 ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {scopedHazards.map((h) => (
+                      <button
+                        key={h.id}
+                        type="button"
+                        onClick={() => onSelectHazard(h.id)}
+                        className={`min-h-11 rounded-md border px-3 py-1 text-[11px] font-semibold ${
+                          h.id === activeHazard.id
+                            ? "border-navy bg-navy text-white"
+                            : "border-border bg-surface text-navy hover:border-navy"
+                        }`}
+                      >
+                        {h.title.split(" (")[0]}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="mt-2 space-y-1.5">
+                  <MagmaLevelBadge level={activeHazard.alertLevel} />
+                  <p className="text-sm font-semibold text-navy">
+                    {activeHazard.title}
+                  </p>
+                  <p className="text-xs text-ink">{activeHazard.summary}</p>
+                  <p className="font-mono text-[11px] text-muted">
+                    Sumber: {activeHazard.sourceLabel || attr.badgeText}
+                  </p>
+                </div>
               </div>
-            </div>
-          ) : null}
+            );
+          })() : null}
         </div>
       </section>
       ) : null}

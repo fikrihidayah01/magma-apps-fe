@@ -104,7 +104,7 @@ export function SafetyProportionSection({
           onClick={onRefresh}
           aria-label="Perbarui Hitungan"
           title="Perbarui Hitungan"
-          className="cuak-liquid-btn inline-flex h-9 w-9 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy"
+          className="cuak-liquid-btn inline-flex h-11 w-11 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy"
         >
           <RefreshSpinIcon className="h-[18px] w-[18px]" />
         </button>

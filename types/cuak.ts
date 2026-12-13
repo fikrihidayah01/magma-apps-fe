@@ -33,8 +33,8 @@ export interface OperatorSession {
 export interface KecamatanOption {
   id: string;
   name: string;
-  centerLat: number;
-  centerLng: number;
+  centerLat: number | null;
+  centerLng: number | null;
   parentId?: string | null;
   boundary?: unknown;
 }
@@ -43,8 +43,8 @@ export interface KabupatenOption {
   id: string;
   name: string;
   province: string;
-  centerLat: number;
-  centerLng: number;
+  centerLat: number | null;
+  centerLng: number | null;
   kecamatan: KecamatanOption[];
   dataMode?: "live" | "simulation";
   boundary?: unknown;
@@ -111,15 +111,16 @@ export interface RegionFilterState {
   kecamatanId: string;
   useRadiusFilter: boolean;
   radiusKm: number;
-  radiusCenterLat: number;
-  radiusCenterLng: number;
+  radiusCenterLat: number | null;
+  radiusCenterLng: number | null;
 }
 
 export type BroadcastCategory =
   | "hazard_info"
   | "checkin_request"
   | "evacuation_instruction"
-  | "post_change";
+  | "post_change"
+  | "aid_info";
 
 export type SmsDeliveryState =
   | "accepted"

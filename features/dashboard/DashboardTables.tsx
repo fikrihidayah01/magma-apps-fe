@@ -42,7 +42,7 @@ export function DashboardTables({
   filteredMembers,
   filteredFamilies,
   dashboardDistricts,
-  dataSource = "simulation",
+  dataSource = "live",
   onSelectKecamatan,
 }: DashboardTablesProps) {
   const visibleRegions = allowedRegions.filter(
@@ -204,7 +204,7 @@ export function DashboardTables({
             href="/families"
             aria-label="Semua Family Circle"
             title="Semua Family Circle"
-            className="cuak-liquid-btn inline-flex h-9 w-9 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy"
+            className="cuak-liquid-btn inline-flex h-11 w-11 shrink-0 items-center justify-center text-navy hover:text-primary-strong focus-visible:outline-2 focus-visible:outline-navy"
           >
             <ExpandDiagonalIcon className="h-[18px] w-[18px]" />
           </Link>
@@ -253,9 +253,7 @@ export function DashboardTables({
                           {entry.visibleMemberCount ?? entry.visibleMembers.length}{" "}
                           anggota
                           {entry.circle.hasOutOfScopeMembers
-                            ? dataSource === "live"
-                              ? " (Sebagian di luar izin)"
-                              : ` (+${entry.circle.outOfScopeCount} luar izin)`
+                            ? " (Sebagian di luar izin)"
                             : ""}
                         </td>
                         <td className="font-mono tabular-nums text-status-stale">
@@ -273,7 +271,7 @@ export function DashboardTables({
                             href={`/families/${entry.circle.id}`}
                             aria-label={`Buka Detail ${entry.circle.name}`}
                             title={`Buka Detail ${entry.circle.name}`}
-                            className={`inline-flex h-9 w-9 items-center justify-center focus-visible:outline-2 focus-visible:outline-navy ${
+                            className={`inline-flex h-11 w-11 items-center justify-center focus-visible:outline-2 focus-visible:outline-navy ${
                               isSos
                                 ? "cuak-liquid-btn-sos text-status-sos"
                                 : "cuak-liquid-btn text-navy hover:text-primary-strong"

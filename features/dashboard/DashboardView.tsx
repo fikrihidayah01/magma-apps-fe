@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { SosBeaconIcon } from "@/components/ui/Icons";
-import { RegionScopeControls } from "@/components/ui/RegionScopeControls";
 import { ErrorPanel, LoadingPanel } from "@/components/ui/StateViews";
 import { useConsole } from "@/features/console/ConsoleContext";
+import { DashboardKpiStrip } from "@/features/dashboard/DashboardKpiStrip";
 import { DashboardOverviewMap } from "@/features/dashboard/DashboardOverviewMap";
 import { DashboardTables } from "@/features/dashboard/DashboardTables";
 import { MagmaStatusSummaryCard } from "@/features/dashboard/MagmaStatusSummaryCard";
@@ -36,25 +36,16 @@ export function DashboardView() {
 
   const magma = useMagmaData(refreshTick);
 
-  const useLiveSummary = dataSource === "live" && dashboardSummary !== null;
-  const totalUniqueUsers = useLiveSummary
-    ? dashboardSummary.kpi.users
-    : uniqueFilteredMembers.length;
-  const sosUsers = useLiveSummary
-    ? dashboardSummary.kpi.sos
-    : uniqueFilteredMembers.filter((m) => m.safetyStatus === "sos").length;
-  const unconfirmedUsers = useLiveSummary
-    ? dashboardSummary.kpi.unconfirmed
-    : uniqueFilteredMembers.filter((m) => m.safetyStatus === "unconfirmed")
-        .length;
-  const safeUsers = useLiveSummary
-    ? dashboardSummary.kpi.safe
-    : uniqueFilteredMembers.filter((m) => m.safetyStatus === "safe").length;
-
-  const showInitialLoading =
-    dataSource === "live" && isLoading && !dashboardSummary;
+  const showInitialLoading = isLoading && !dashboardSummary;
   const showInitialError =
-    dataSource === "live" && Boolean(error) && !dashboardSummary && !isLoading;
+    Boolean(error) && !dashboardSummary && !isLoading;
+  const showUnavailableSummary =
+    !dashboardSummary && !isLoading && !error;
+
+  const totalUniqueUsers = dashboardSummary?.kpi.users ?? 0;
+  const sosUsers = dashboardSummary?.kpi.sos ?? 0;
+  const unconfirmedUsers = dashboardSummary?.kpi.unconfirmed ?? 0;
+  const safeUsers = dashboardSummary?.kpi.safe ?? 0;
 
   return (
     <div className="relative space-y-6">
@@ -68,7 +59,7 @@ export function DashboardView() {
         <div className="absolute right-1/4 bottom-0 h-72 w-72 rounded-full bg-indigo-300/15 blur-3xl" />
       </div>
 
-      <div className="relative z-20 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      <div className="relative z-20 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-navy">
             Overview Keselamatan Wilayah
@@ -80,12 +71,11 @@ export function DashboardView() {
           </p>
         </div>
 
-        <RegionScopeControls
-          idPrefix="dashboard"
-          variant="glass"
-          layout="row"
-          showRadiusBadge
-        />
+        {filter.useRadiusFilter ? (
+          <span className="inline-flex min-h-11 w-fit items-center rounded-xl border border-primary-strong/25 bg-primary-soft px-3 font-mono text-xs font-semibold whitespace-nowrap text-primary-strong">
+            Radius {filter.radiusKm} km
+          </span>
+        ) : null}
       </div>
 
       {showInitialLoading ? (
@@ -94,6 +84,12 @@ export function DashboardView() {
         <ErrorPanel
           title="Gagal memuat data dasbor operator"
           message={error ?? "Layanan backend gagal merespons."}
+          onRetry={refreshData}
+        />
+      ) : showUnavailableSummary ? (
+        <ErrorPanel
+          title="Ringkasan dasbor belum tersedia"
+          message="Layanan backend belum mengembalikan ringkasan KPI untuk cakupan wilayah ini."
           onRetry={refreshData}
         />
       ) : (
@@ -113,12 +109,14 @@ export function DashboardView() {
                 type="button"
                 disabled={isRefreshing}
                 onClick={refreshData}
-                className="cuak-liquid-btn inline-flex min-h-10 shrink-0 items-center px-3.5 text-xs font-semibold text-navy hover:text-primary-strong disabled:opacity-50"
+                className="cuak-liquid-btn inline-flex min-h-11 shrink-0 items-center px-3.5 text-xs font-semibold text-navy hover:text-primary-strong disabled:opacity-50"
               >
                 {isRefreshing ? "Menyegarkan..." : "Muat Ulang"}
               </button>
             </div>
           ) : null}
+
+          <DashboardKpiStrip snapshot={dashboardSummary} />
 
           {sosUsers > 0 ? (
             <section

@@ -7,6 +7,7 @@ export const backendBroadcastCategorySchema = z.enum([
   "check_in_request",
   "evacuation_instruction",
   "shelter_update",
+  "aid_information",
 ]);
 
 export type BackendBroadcastCategory = z.infer<
@@ -28,6 +29,9 @@ export function feToBackendCategory(
     case "post_change":
     case "shelter_update":
       return "shelter_update";
+    case "aid_info":
+    case "aid_information":
+      return "aid_information";
   }
 }
 
@@ -46,11 +50,21 @@ export function backendToFeCategory(
     case "post_change":
     case "shelter_update":
       return "post_change";
+    case "aid_info":
+    case "aid_information":
+      return "aid_info";
   }
 }
 
 export function stripLeadingSimulationPrefix(raw: string): string {
   return raw.replace(/^(?:\s*\[SIMULASI\s+CUAK\]\s*)+/i, "").trim();
+}
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isUuidString(value: string): boolean {
+  return UUID_REGEX.test(value.trim());
 }
 
 export const broadcastPreviewFilterSchema = z

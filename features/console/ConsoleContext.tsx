@@ -11,6 +11,11 @@ import {
   type ReactNode,
 } from "react";
 import {
+  applyKabupatenFilterChange,
+  applyKecamatanFilterChange,
+  applyRadiusFilterPatch,
+} from "@/features/console/consoleDataHelpers";
+import {
   mergeConsoleBroadcastBatches,
   useOperatorConsoleData,
 } from "@/features/console/useOperatorConsoleData";
@@ -73,8 +78,8 @@ function createInitialFilter(allowedRegions: KabupatenOption[]): RegionFilterSta
     kecamatanId: "all",
     useRadiusFilter: false,
     radiusKm: 8,
-    radiusCenterLat: firstRegion?.centerLat ?? -8.133,
-    radiusCenterLng: firstRegion?.centerLng ?? 112.978,
+    radiusCenterLat: firstRegion?.centerLat ?? null,
+    radiusCenterLng: firstRegion?.centerLng ?? null,
   };
 }
 
@@ -89,7 +94,6 @@ export function ConsoleProvider({
     createInitialFilter([])
   );
   const [hasCustomCenter, setHasCustomCenter] = useState<boolean>(false);
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState<number>(0);
   const [addedBatches, setAddedBatches] = useState<BroadcastBatchRecord[]>([]);
   const [updatedBatchesById, setUpdatedBatchesById] = useState<
@@ -103,24 +107,15 @@ export function ConsoleProvider({
   const filter = data.effectiveFilter;
 
   const broadcastBatches = useMemo(
-    () =>
-      mergeConsoleBroadcastBatches(
-        data.dataSource,
-        addedBatches,
-        updatedBatchesById
-      ),
-    [data.dataSource, addedBatches, updatedBatchesById]
+    () => mergeConsoleBroadcastBatches(addedBatches, updatedBatchesById),
+    [addedBatches, updatedBatchesById]
   );
 
   useEffect(() => {
     lastTickTimeRef.current = Date.now();
-    const initTimer = window.setTimeout(() => {
-      setLastRefreshedAt(new Date().toISOString());
-    }, 0);
 
     const triggerPoll = () => {
       lastTickTimeRef.current = Date.now();
-      setLastRefreshedAt(new Date().toISOString());
       setRefreshTick((prev) => prev + 1);
     };
 
@@ -141,7 +136,6 @@ export function ConsoleProvider({
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      window.clearTimeout(initTimer);
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
@@ -149,18 +143,10 @@ export function ConsoleProvider({
 
   const setKabupatenId = useCallback(
     (kabupatenId: string) => {
-      const targetRegion =
-        data.allowedRegions.find((r) => r.id === kabupatenId) ??
-        data.allowedRegions[0];
-
       setHasCustomCenter(kabupatenId !== "all");
-      setRawFilter((prev) => ({
-        ...prev,
-        kabupatenId,
-        kecamatanId: "all",
-        radiusCenterLat: targetRegion?.centerLat ?? prev.radiusCenterLat,
-        radiusCenterLng: targetRegion?.centerLng ?? prev.radiusCenterLng,
-      }));
+      setRawFilter((prev) =>
+        applyKabupatenFilterChange(prev, kabupatenId, data.allowedRegions)
+      );
     },
     [data.allowedRegions]
   );
@@ -168,22 +154,9 @@ export function ConsoleProvider({
   const setKecamatanId = useCallback(
     (kecamatanId: string) => {
       setHasCustomCenter(true);
-      setRawFilter((prev) => {
-        const currentKab = data.allowedRegions.find(
-          (r) => r.id === prev.kabupatenId
-        );
-        const targetKec =
-          currentKab?.kecamatan.find((k) => k.id === kecamatanId) ??
-          data.allowedRegions
-            .flatMap((r) => r.kecamatan)
-            .find((k) => k.id === kecamatanId);
-        return {
-          ...prev,
-          kecamatanId,
-          radiusCenterLat: targetKec?.centerLat ?? prev.radiusCenterLat,
-          radiusCenterLng: targetKec?.centerLng ?? prev.radiusCenterLng,
-        };
-      });
+      setRawFilter((prev) =>
+        applyKecamatanFilterChange(prev, kecamatanId, data.allowedRegions)
+      );
     },
     [data.allowedRegions]
   );
@@ -196,9 +169,14 @@ export function ConsoleProvider({
       ) {
         setHasCustomCenter(true);
       }
-      setRawFilter((prev) => ({ ...prev, ...partial }));
+      setRawFilter((prev) =>
+        applyRadiusFilterPatch(prev, partial, {
+          radiusCenterLat: data.effectiveFilter.radiusCenterLat,
+          radiusCenterLng: data.effectiveFilter.radiusCenterLng,
+        })
+      );
     },
-    []
+    [data.effectiveFilter.radiusCenterLat, data.effectiveFilter.radiusCenterLng]
   );
 
   const resetRegionFilter = useCallback(() => {
@@ -208,7 +186,6 @@ export function ConsoleProvider({
 
   const refreshNow = useCallback(() => {
     lastTickTimeRef.current = Date.now();
-    setLastRefreshedAt(new Date().toISOString());
     setRefreshTick((prev) => prev + 1);
   }, []);
 
@@ -250,7 +227,7 @@ export function ConsoleProvider({
     return `${kab.name}, ${kec?.name ?? "Kecamatan"}`;
   }, [data.allowedRegions, data.isLoading, filter.kabupatenId, filter.kecamatanId]);
 
-  const effectiveLastUpdatedAt = data.lastUpdatedAt ?? lastRefreshedAt;
+  const effectiveLastUpdatedAt = data.lastUpdatedAt;
 
   const value = useMemo<ConsoleContextValue>(
     () => ({

@@ -2,16 +2,20 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { GET as familiesGet } from "@/app/api/operator/families/route";
 import {
-  buildSimulationConsoleSnapshot,
-  detectSimulationSourceMode,
+  applyKabupatenFilterChange,
+  applyKecamatanFilterChange,
+  applyRadiusFilterPatch,
+} from "@/features/console/consoleDataHelpers";
+import {
   mergeConsoleBroadcastBatches,
   resolveEffectiveFilter,
-  resolveOperatorDataSource,
 } from "@/features/console/useOperatorConsoleData";
 import { BACKEND_SESSION_COOKIE_NAME } from "@/lib/api/server";
-import { OPERATOR_ACCOUNTS } from "@/lib/auth/constants";
-import { INITIAL_OPERATIONAL_BROADCAST_BATCHES } from "@/lib/data/operatorDataset";
-import type { BroadcastBatchRecord, RegionFilterState } from "@/types/cuak";
+import type {
+  BroadcastBatchRecord,
+  KabupatenOption,
+  RegionFilterState,
+} from "@/types/cuak";
 import { VALID_TOKEN, withEnvAndAxiosAdapter } from "./helpers/mockBackendAdapter";
 
 function makeFamilyId(index: number): string {
@@ -194,48 +198,120 @@ describe("Operator Console & Families Pagination Integration Regressions", () =>
     );
   });
 
-  it("detects simulation fallback when operator.isSimulated is false and preserves initial broadcast batches", () => {
-    const lumajang = OPERATOR_ACCOUNTS.operator_lumajang;
-    assert.equal(lumajang.isSimulated, false);
+  it("merges live broadcast batches without injecting initial simulation batches", () => {
+    assert.deepEqual(mergeConsoleBroadcastBatches([], {}), []);
 
-    assert.equal(resolveOperatorDataSource(lumajang.isSimulated, false), "live");
-    const detected = detectSimulationSourceMode([
-      { sourceMode: "simulation" },
-      { sourceMode: "simulation" },
-    ]);
-    assert.equal(detected, true);
-    assert.equal(resolveOperatorDataSource(lumajang.isSimulated, detected), "simulation");
-
-    assert.deepEqual(mergeConsoleBroadcastBatches("live", [], {}), []);
-
-    const simInitial = mergeConsoleBroadcastBatches("simulation", [], {});
-    assert.equal(simInitial.length, INITIAL_OPERATIONAL_BROADCAST_BATCHES.length);
-
-    const addedBatch: BroadcastBatchRecord = {
-      ...INITIAL_OPERATIONAL_BROADCAST_BATCHES[0],
-      id: "batch-added-01",
-      internalTitle: "Batch Baru Operator",
+    const batchOne: BroadcastBatchRecord = {
+      id: makeFamilyId(1),
+      createdAt: "2026-12-12T10:00:00Z",
+      operatorName: "Operator Sleman",
+      regionLabel: "Kab. Sleman",
+      internalTitle: "Peringatan Awal",
+      category: "hazard_info",
+      messageBody: "Pantau informasi resmi MAGMA Indonesia.",
+      targetCount: 1,
+      summary: { accepted: 1, sent: 0, delivered: 0, failed: 0, unknown: 0 },
+      recipients: [],
+      gatewayMode: "httpsms_live",
+      isSimulated: false,
     };
-    const updatedInitial: BroadcastBatchRecord = {
-      ...INITIAL_OPERATIONAL_BROADCAST_BATCHES[0],
+    const batchOneUpdated: BroadcastBatchRecord = {
+      ...batchOne,
       internalTitle: "Batch Diperbarui",
     };
-    const mergedSim = mergeConsoleBroadcastBatches(
-      "simulation",
-      [addedBatch],
-      { [updatedInitial.id]: updatedInitial }
-    );
-    assert.equal(mergedSim[0].id, "batch-added-01");
-    assert.equal(
-      mergedSim.find((b) => b.id === updatedInitial.id)?.internalTitle,
-      "Batch Diperbarui"
-    );
+
+    const merged = mergeConsoleBroadcastBatches([batchOne, batchOne], {
+      [batchOne.id]: batchOneUpdated,
+    });
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].internalTitle, "Batch Diperbarui");
   });
 
-  it("synchronizes non-Lumajang radius center to operator_sleman allowedRegions[0] when hasCustomCenter is false", () => {
-    const sleman = OPERATOR_ACCOUNTS.operator_sleman;
+  it("synchronizes non-Lumajang radius center to allowedRegions[0] when hasCustomCenter is false and preserves null without geometry", () => {
     const initialFilter: RegionFilterState = {
       kabupatenId: "all",
+      kecamatanId: "all",
+      useRadiusFilter: false,
+      radiusKm: 8,
+      radiusCenterLat: null,
+      radiusCenterLng: null,
+    };
+
+    const slemanRegion: KabupatenOption = {
+      id: "kab-sleman",
+      name: "Kab. Sleman",
+      province: "DI Yogyakarta",
+      centerLat: -7.612,
+      centerLng: 110.431,
+      kecamatan: [
+        {
+          id: "kec-pakem",
+          name: "Kec. Pakem",
+          centerLat: -7.665,
+          centerLng: 110.418,
+        },
+      ],
+    };
+
+    const syncedFilter = resolveEffectiveFilter(initialFilter, [slemanRegion], false);
+    assert.equal(syncedFilter.radiusCenterLat, -7.612);
+    assert.equal(syncedFilter.radiusCenterLng, 110.431);
+
+    const customFilter = resolveEffectiveFilter(
+      { ...initialFilter, useRadiusFilter: true, radiusCenterLat: -7.7, radiusCenterLng: 110.5 },
+      [slemanRegion],
+      true
+    );
+    assert.equal(customFilter.radiusCenterLat, -7.7);
+    assert.equal(customFilter.radiusCenterLng, 110.5);
+
+    const noRegionFilter = resolveEffectiveFilter(initialFilter, [], false);
+    assert.equal(noRegionFilter.radiusCenterLat, null);
+    assert.equal(noRegionFilter.radiusCenterLng, null);
+
+    const nullCenterFilter = resolveEffectiveFilter(
+      initialFilter,
+      [{ ...slemanRegion, centerLat: null, centerLng: null }],
+      false
+    );
+    assert.equal(nullCenterFilter.radiusCenterLat, null);
+    assert.equal(nullCenterFilter.radiusCenterLng, null);
+  });
+
+  it("resets stale coordinates and useRadiusFilter when switching regions without geometry or clearing center", () => {
+    const kabA: KabupatenOption = {
+      id: "kab-A",
+      name: "Kab. A",
+      province: "Jawa Timur",
+      centerLat: -8.133,
+      centerLng: 112.978,
+      kecamatan: [
+        { id: "kec-1", name: "Kec. 1", centerLat: -8.21, centerLng: 112.91 },
+        { id: "kec-2", name: "Kec. 2", centerLat: null, centerLng: null },
+      ],
+    };
+    const kabB: KabupatenOption = {
+      id: "kab-B",
+      name: "Kab. B",
+      province: "Jawa Timur",
+      centerLat: null,
+      centerLng: null,
+      kecamatan: [
+        { id: "kec-b1", name: "Kec. B1", centerLat: -7.95, centerLng: 112.63 },
+        { id: "kec-b2", name: "Kec. B2", centerLat: null, centerLng: null },
+      ],
+    };
+    const kabZero: KabupatenOption = {
+      id: "kab-zero",
+      name: "Kab. Zero",
+      province: "Equatorial",
+      centerLat: 0,
+      centerLng: 0,
+      kecamatan: [],
+    };
+
+    const startFilter: RegionFilterState = {
+      kabupatenId: "kab-A",
       kecamatanId: "all",
       useRadiusFilter: true,
       radiusKm: 8,
@@ -243,26 +319,67 @@ describe("Operator Console & Families Pagination Integration Regressions", () =>
       radiusCenterLng: 112.978,
     };
 
-    const snapshot = buildSimulationConsoleSnapshot(
-      sleman.allowedKabupatenIds,
-      initialFilter,
-      false
-    );
-    const slemanCenter = snapshot.allowedRegions[0];
-    assert.equal(slemanCenter.id, "kab-sleman");
-    assert.equal(snapshot.effectiveFilter.radiusCenterLat, slemanCenter.centerLat);
-    assert.equal(snapshot.effectiveFilter.radiusCenterLng, slemanCenter.centerLng);
-    assert.ok(snapshot.filteredMembers.length > 0);
-    assert.ok(snapshot.filteredFamilies.length > 0);
-    assert.equal(snapshot.filteredFamilies[0].breakdownCountsKnown, true);
-    assert.ok(snapshot.filteredFamilies[0].circle.memberIds.length > 0);
+    // 1. kab-A (valid center, useRadiusFilter: true) -> kab-B (null center) resets center to null and useRadiusFilter to false
+    const switchedToKabB = applyKabupatenFilterChange(startFilter, "kab-B", [kabA, kabB]);
+    assert.equal(switchedToKabB.kabupatenId, "kab-B");
+    assert.equal(switchedToKabB.kecamatanId, "all");
+    assert.equal(switchedToKabB.radiusCenterLat, null);
+    assert.equal(switchedToKabB.radiusCenterLng, null);
+    assert.equal(switchedToKabB.useRadiusFilter, false);
 
-    const customFilter = resolveEffectiveFilter(
-      { ...initialFilter, radiusCenterLat: -7.7, radiusCenterLng: 110.5 },
-      snapshot.allowedRegions,
-      true
+    // Explicit (0, 0) center preserves useRadiusFilter: true
+    const switchedToZero = applyKabupatenFilterChange(startFilter, "kab-zero", [kabA, kabZero]);
+    assert.equal(switchedToZero.radiusCenterLat, 0);
+    assert.equal(switchedToZero.radiusCenterLng, 0);
+    assert.equal(switchedToZero.useRadiusFilter, true);
+
+    // 2. kab-A -> "all" when allowedRegions[0] has null center resets to null and false
+    const switchedToAllNullFirst = applyKabupatenFilterChange(startFilter, "all", [kabB, kabA]);
+    assert.equal(switchedToAllNullFirst.kabupatenId, "all");
+    assert.equal(switchedToAllNullFirst.radiusCenterLat, null);
+    assert.equal(switchedToAllNullFirst.radiusCenterLng, null);
+    assert.equal(switchedToAllNullFirst.useRadiusFilter, false);
+
+    // 3. kec-1 (valid center) -> kec-2 (null center) falls back to parent kab-A center, never retaining kec-1 center
+    const atKec1 = applyKecamatanFilterChange(startFilter, "kec-1", [kabA, kabB]);
+    assert.equal(atKec1.radiusCenterLat, -8.21);
+    assert.equal(atKec1.radiusCenterLng, 112.91);
+    assert.equal(atKec1.useRadiusFilter, true);
+
+    const atKec2 = applyKecamatanFilterChange(atKec1, "kec-2", [kabA, kabB]);
+    assert.equal(atKec2.kecamatanId, "kec-2");
+    assert.equal(atKec2.radiusCenterLat, -8.133);
+    assert.equal(atKec2.radiusCenterLng, 112.978);
+    assert.equal(atKec2.useRadiusFilter, true);
+
+    // kec-b1 (valid center) -> kec-b2 (null center) under kab-B (null center) resets to null and false
+    const atKecB1 = applyKecamatanFilterChange(
+      { ...switchedToKabB, useRadiusFilter: true, radiusCenterLat: -7.95, radiusCenterLng: 112.63 },
+      "kec-b1",
+      [kabA, kabB]
     );
-    assert.equal(customFilter.radiusCenterLat, -7.7);
-    assert.equal(customFilter.radiusCenterLng, 110.5);
+    assert.equal(atKecB1.radiusCenterLat, -7.95);
+    assert.equal(atKecB1.radiusCenterLng, 112.63);
+
+    const atKecB2 = applyKecamatanFilterChange(
+      { ...atKecB1, useRadiusFilter: true },
+      "kec-b2",
+      [kabA, kabB]
+    );
+    assert.equal(atKecB2.radiusCenterLat, null);
+    assert.equal(atKecB2.radiusCenterLng, null);
+    assert.equal(atKecB2.useRadiusFilter, false);
+
+    // 4. updateRadiusFilter clearing radiusCenterLat: null forces useRadiusFilter: false
+    const clearedLat = applyRadiusFilterPatch(startFilter, { radiusCenterLat: null });
+    assert.equal(clearedLat.radiusCenterLat, null);
+    assert.equal(clearedLat.useRadiusFilter, false);
+
+    const clearedLatWithTrue = applyRadiusFilterPatch(startFilter, {
+      radiusCenterLat: null,
+      useRadiusFilter: true,
+    });
+    assert.equal(clearedLatWithTrue.radiusCenterLat, null);
+    assert.equal(clearedLatWithTrue.useRadiusFilter, false);
   });
 });

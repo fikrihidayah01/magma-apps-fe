@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, it } from "node:test";
-import axios from "axios";
+import axios, { AxiosHeaders } from "axios";
 import { POST as loginPost } from "@/app/api/auth/login/route";
 import { POST as logoutPost } from "@/app/api/auth/logout/route";
 import {
@@ -10,20 +10,20 @@ import {
   buildBroadcastPreviewMessage,
   evaluateClientTemplateReadiness,
 } from "@/features/broadcast/broadcastEditorUtils";
+import { resetLiveBroadcastCacheForTest } from "@/lib/api/broadcastBackendAdapter";
 import { handlePostBroadcast } from "@/lib/api/broadcastRouteHandlers";
-import { resetBroadcastStoreForTest } from "@/lib/api/broadcastStore";
 import {
   CartoTileError,
   fetchCartoPositronTile,
 } from "@/lib/api/external/cartoClient";
 import { SESSION_COOKIE_NAME } from "@/lib/auth/constants";
-import { OPERATOR_PROFILES } from "@/lib/data/simulationDataset";
 import {
   clusterMembersForZoom,
   LOW_ZOOM_CLUSTER_THRESHOLD,
   shouldClusterAtZoom,
 } from "@/lib/geo/memberCluster";
 import type { FamilyMemberRecord } from "@/types/cuak";
+import { EXPECTED_NO_STORE, VALID_TOKEN, withEnvAndAxiosAdapter } from "./helpers/mockBackendAdapter";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -86,7 +86,7 @@ function makeMockMember(overrides: Partial<FamilyMemberRecord>): FamilyMemberRec
 }
 
 describe("Cleanup & MVP Alignment Regressions", () => {
-  beforeEach(() => resetBroadcastStoreForTest());
+  beforeEach(() => resetLiveBroadcastCacheForTest());
 
   it("cartoClient uses CARTO_API_KEY only (ignores VITE_CARTO_API_KEY) and enforces raster & non-empty guards", async () => {
     const prevCarto = process.env.CARTO_API_KEY;
@@ -211,32 +211,60 @@ describe("Cleanup & MVP Alignment Regressions", () => {
     assert.match(okLogout.headers.get("set-cookie") ?? "", /Max-Age=0/);
   });
 
-  it("handleSimulatedBroadcast deduplicates retries by clientRequestId", async () => {
-    const reqPayload = {
-      internalTitle: "Siaga Semeru Sektor Tenggara",
-      category: "hazard_info",
-      messageBody: "Peringatan resmi PVMBG: jauhi sektor tenggara sejauh 8 km.",
-      regionLabel: "Kab. Lumajang - Kec. Pronojiwo",
-      recipientIds: ["usr-01", "usr-02"],
-      includeStaleGps: true,
-      clientRequestId: "cuak-req-idempotent-001",
-    };
+  it("handlePostBroadcast fails closed with 503 when unconfigured and forwards Idempotency-Key when configured", async () => {
+    const previewId = "11111111-1111-4111-8111-111111111111";
+    const batchId = "22222222-2222-4222-8222-222222222222";
 
-    const first = await handlePostBroadcast(
-      buildJsonPostRequest("/api/broadcast", reqPayload),
-      { getSession: async () => OPERATOR_PROFILES.operator_lumajang }
-    );
-    assert.equal(first.status, 201);
-    const firstBody = await first.json();
+    await withEnvAndAxiosAdapter({ BACKEND_API_URL: undefined }, null, async () => {
+      const unconfigured = await handlePostBroadcast(
+        buildJsonPostRequest("/api/broadcast", { preview_id: previewId })
+      );
+      assert.equal(unconfigured.status, 503);
+      assert.equal(unconfigured.headers.get("cache-control"), EXPECTED_NO_STORE);
+    });
 
-    const retry = await handlePostBroadcast(
-      buildJsonPostRequest("/api/broadcast", reqPayload),
-      { getSession: async () => OPERATOR_PROFILES.operator_lumajang }
+    await withEnvAndAxiosAdapter(
+      { BACKEND_API_URL: "http://127.0.0.1:18080", OPERATOR_WEB_ORIGIN: "https://cuak.example.id" },
+      async (config) => {
+        if (config.url === "/api/v1/operator/me") {
+          return {
+            status: 200,
+            statusText: "OK",
+            headers: new AxiosHeaders(),
+            data: { request_id: "r-me", payload: { id: "op-live-1", username: "op.lmj", region_ids: ["kab-lumajang"] } },
+          };
+        }
+        return {
+          status: 202,
+          statusText: "Accepted",
+          headers: new AxiosHeaders(),
+          data: {
+            request_id: "r-bcast",
+            payload: {
+              batch_id: batchId,
+              preview_id: previewId,
+              mode: "live",
+              status: "queued",
+              created_at: "2026-12-12T15:05:00Z",
+              finished_at: null,
+              recipients: [{ masked_phone: "+62 812-****-0101", status: "queued" }],
+            },
+          },
+        };
+      },
+      async (recorded) => {
+        const res = await handlePostBroadcast(
+          buildJsonPostRequest(
+            "/api/broadcast",
+            { preview_id: previewId },
+            { Cookie: `cuak_operator=${VALID_TOKEN}`, "Idempotency-Key": "cuak-req-idempotent-001" }
+          )
+        );
+        assert.equal(res.status, 202);
+        const call = recorded.find((c) => c.url === "/api/v1/operator/broadcasts");
+        assert.equal(call?.headers["idempotency-key"], "cuak-req-idempotent-001");
+      }
     );
-    assert.equal(retry.status, 200);
-    const retryBody = await retry.json();
-    assert.equal(retryBody.batch.id, firstBody.batch.id);
-    assert.equal(retryBody.batch.targetCount, firstBody.batch.targetCount);
   });
 
   it("memberCluster enforces LOW_ZOOM_CLUSTER_THRESHOLD=8 and clusters at zoom 7/8 vs individuals at zoom 9", () => {
@@ -320,12 +348,50 @@ describe("Cleanup & MVP Alignment Regressions", () => {
     assert.equal(defaultManual.messageBody.includes("[SIMULASI CUAK]"), false);
     assert.ok(defaultManual.messageBody.trim().length >= 10);
 
+    const aidManual = applyManualTemplateToDraft("aid_info");
+    assert.equal(aidManual.category, "aid_info");
+    assert.ok(aidManual.messageBody.trim().length >= 10);
+
     const readiness = evaluateClientTemplateReadiness({
       category: "evacuation_instruction",
       uniqueUsersInScope: 4,
       allowedKabupatenIds: ["kab-lumajang", "kab-malang"],
       kabupatenId: "kab-lumajang",
       kecamatanId: "kec-pronojiwo",
+      hazards: [
+        {
+          id: "hz-semeru",
+          type: "volcano",
+          title: "G. Semeru",
+          alertLevel: "siaga",
+          kabupatenId: "kab-lumajang",
+          latitude: -8.108,
+          longitude: 112.922,
+          recommendedRadiusKm: 8,
+          summary: "Aktivitas vulkanik.",
+          sourceLabel: "MAGMA",
+          updatedAt: "2026-12-12T08:00:00Z",
+          isSimulated: false,
+        },
+      ],
+      poskoList: [
+        {
+          id: "posko-1",
+          name: "Posko Pronojiwo",
+          kabupatenId: "kab-lumajang",
+          kecamatanId: "kec-pronojiwo",
+          locationLabel: "Kec. Pronojiwo",
+          capacityTotal: 200,
+          capacityAvailable: 100,
+          accessStatus: "open",
+          officialRouteLabel: "Jalur Selatan",
+          officialRouteVerified: true,
+          verificationStatus: "verified",
+          sourceLabel: "BPBD",
+          updatedAt: "2026-12-12T08:00:00Z",
+          isSimulated: false,
+        },
+      ],
     });
     assert.equal(readiness.ready, true);
   });
@@ -381,6 +447,69 @@ describe("Cleanup & MVP Alignment Regressions", () => {
             text.includes(forbidden),
             false,
             `Forbidden UI simulation string "${forbidden}" found in ${path.relative(REPO_ROOT, filePath)}`
+          );
+        }
+      }
+    }
+
+    const removedPaths = [
+      "lib/data",
+      "lib/ai/simulationDataAdapter.ts",
+      "lib/api/operatorSimulation.ts",
+      "lib/api/broadcastStore.ts",
+      "features/monitoring/MapInspectorDrawer.tsx",
+      "features/monitoring/MapLegendOverlay.tsx",
+      "features/monitoring/leafletMarkerElements.ts",
+    ];
+    for (const relPath of removedPaths) {
+      assert.equal(
+        fs.existsSync(path.join(REPO_ROOT, relPath)),
+        false,
+        `Deleted mock/dead path still exists on disk: ${relPath}`
+      );
+    }
+
+    const publicDir = path.join(REPO_ROOT, "public");
+    if (fs.existsSync(publicDir)) {
+      const svgs = fs
+        .readdirSync(publicDir)
+        .filter((name) => name.toLowerCase().endsWith(".svg"));
+      assert.deepEqual(svgs, [], `Unused public/*.svg files found: ${svgs.join(", ")}`);
+    }
+
+    const forbiddenRemovedRefs = [
+      "@/lib/data",
+      "simulationDataAdapter",
+      "SimulationDataAdapter",
+      "operatorSimulation",
+      "broadcastStore",
+      "OPERATIONAL_REGIONS",
+      "OPERATIONAL_MAGMA_HAZARDS",
+      "OPERATIONAL_MEMBERS",
+      "OPERATIONAL_FAMILY_CIRCLES",
+      "SIMULATED_POSKO",
+      "OPERATOR_PROFILES",
+      "SIMULATED_REGIONS",
+      "SIMULATED_MEMBERS",
+      "SIMULATED_FAMILY_CIRCLES",
+      "SIMULATED_MAGMA_HAZARDS",
+      "INITIAL_OPERATIONAL_BROADCAST_BATCHES",
+      "INITIAL_BROADCAST_BATCHES",
+    ];
+    const scanDirs = ["app", "components", "features", "lib", "types", "tests"];
+    for (const relDir of scanDirs) {
+      for (const filePath of walkFilesByExt(
+        path.join(REPO_ROOT, relDir),
+        /\.(ts|tsx|js|mjs)$/
+      )) {
+        const relFile = path.relative(REPO_ROOT, filePath).replace(/\\/g, "/");
+        if (relFile === "tests/cleanup-regressions.test.ts") continue;
+        const text = fs.readFileSync(filePath, "utf8");
+        for (const symbol of forbiddenRemovedRefs) {
+          assert.equal(
+            text.includes(symbol),
+            false,
+            `Removed mock/simulation reference "${symbol}" found in ${relFile}`
           );
         }
       }

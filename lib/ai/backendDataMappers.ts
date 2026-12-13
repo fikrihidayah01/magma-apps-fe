@@ -1,5 +1,4 @@
 import type { RegionContextInput } from "@/lib/ai/knowledgeContracts";
-import { OPERATIONAL_REGIONS } from "@/lib/data/operatorRegions";
 import { haversineDistanceKm } from "@/lib/geo/hazardMath";
 import type { BackendHazardFeed, BackendHazardItem } from "@/lib/validation/operatorSchemas";
 import type { PiiSafeDynamicKnowledge } from "@/lib/validation/schemas";
@@ -25,12 +24,14 @@ export function sanitizeNonPiiText(raw: string): string {
     .trim();
 }
 
-export function resolveLiveKabupatenName(kabupatenId: string): string {
+export function resolveLiveKabupatenName(
+  kabupatenId: string,
+  regionNamesById?: Record<string, string>
+): string {
   if (kabupatenId === "all") return "Seluruh Wilayah Izin";
-  return (
-    OPERATIONAL_REGIONS.find((region) => region.id === kabupatenId)?.name ??
-    (sanitizeNonPiiText(kabupatenId) || "Wilayah")
-  );
+  const mapped = regionNamesById?.[kabupatenId]?.trim();
+  if (mapped) return sanitizeNonPiiText(mapped) || "Wilayah";
+  return sanitizeNonPiiText(kabupatenId) || "Wilayah";
 }
 
 export function resolveLiveDistrictName(
@@ -39,26 +40,31 @@ export function resolveLiveDistrictName(
 ): string {
   const override = districtNamesById?.[districtId]?.trim();
   if (override) return sanitizeNonPiiText(override) || "Kecamatan";
-  for (const kab of OPERATIONAL_REGIONS) {
-    const kec = kab.kecamatan.find((item) => item.id === districtId);
-    if (kec) return kec.name;
-  }
   return sanitizeNonPiiText(districtId) || "Kecamatan";
 }
 
-export function resolveLiveRegionLabel(input: RegionContextInput): string {
+export function resolveLiveRegionLabel(
+  input: RegionContextInput,
+  regionNamesById?: Record<string, string>
+): string {
   if (input.regionLabel?.trim()) {
     return sanitizeNonPiiText(input.regionLabel.trim()) || "Wilayah Scope Operator";
   }
+  const mergedDistrictNames = {
+    ...regionNamesById,
+    ...input.districtNamesById,
+  };
   if (input.kabupatenId === "all") {
-    const names = input.allowedKabupatenIds.map((id) => resolveLiveKabupatenName(id)).join(", ");
+    const names = input.allowedKabupatenIds
+      .map((id) => resolveLiveKabupatenName(id, mergedDistrictNames))
+      .join(", ");
     return names ? `Semua Wilayah Izin (${names})` : "Wilayah Scope Operator";
   }
-  const kabName = resolveLiveKabupatenName(input.kabupatenId);
+  const kabName = resolveLiveKabupatenName(input.kabupatenId, mergedDistrictNames);
   if (input.kecamatanId === "all") {
     return `${kabName} (Semua Kecamatan)`;
   }
-  return `${kabName}, ${resolveLiveDistrictName(input.kecamatanId, input.districtNamesById)}`;
+  return `${kabName}, ${resolveLiveDistrictName(input.kecamatanId, mergedDistrictNames)}`;
 }
 
 export function isDistrictKabupatenInput(input: RegionContextInput): boolean {
@@ -67,10 +73,7 @@ export function isDistrictKabupatenInput(input: RegionContextInput): boolean {
   if (input.kabupatenLevel === "city") return false;
   if (input.districtIds?.includes(input.kabupatenId)) return true;
   if (input.districtNamesById && input.kabupatenId in input.districtNamesById) return true;
-  if (input.kabupatenId.startsWith("kec-")) return true;
-  return OPERATIONAL_REGIONS.some((region) =>
-    region.kecamatan.some((kec) => kec.id === input.kabupatenId)
-  );
+  return input.kabupatenId.startsWith("kec-");
 }
 
 export function buildMonitoringFilterParams(
@@ -92,6 +95,8 @@ export function buildMonitoringFilterParams(
   if (input.kecamatanId !== "all") params.district_id = input.kecamatanId;
   if (
     input.useRadiusFilter &&
+    input.radiusCenterLat !== null &&
+    input.radiusCenterLng !== null &&
     Number.isFinite(input.radiusCenterLat) &&
     Number.isFinite(input.radiusCenterLng) &&
     Number.isFinite(input.radiusKm)
@@ -152,10 +157,13 @@ function buildHazardSummary(
 export function mapLiveHazards(
   feeds: BackendHazardFeed[],
   input: RegionContextInput,
-  fallbackTimestamp: string
+  fallbackTimestamp: string,
+  regionNamesById?: Record<string, string>
 ): PiiSafeDynamicKnowledge["magmaHazards"] {
   const scopeKabupatenName =
-    input.kabupatenId !== "all" ? resolveLiveKabupatenName(input.kabupatenId) : null;
+    input.kabupatenId !== "all"
+      ? resolveLiveKabupatenName(input.kabupatenId, regionNamesById)
+      : null;
   const candidates: Array<{
     hazard: PiiSafeDynamicKnowledge["magmaHazards"][number];
     rank: number;
@@ -171,12 +179,23 @@ export function mapLiveHazards(
     for (const item of feed.items) {
       const alertLevel = mapHazardAlertLevel(feed.feed, item);
       const safeTitle = sanitizeNonPiiText(item.title) || "Informasi Bahaya Geologi";
+      const hasValidCenter =
+        input.radiusCenterLat !== null &&
+        input.radiusCenterLng !== null &&
+        Number.isFinite(input.radiusCenterLat) &&
+        Number.isFinite(input.radiusCenterLng);
       const distanceKm =
+        hasValidCenter &&
         typeof item.lat === "number" &&
         typeof item.lng === "number" &&
         Number.isFinite(item.lat) &&
         Number.isFinite(item.lng)
-          ? haversineDistanceKm(input.radiusCenterLat, input.radiusCenterLng, item.lat, item.lng)
+          ? haversineDistanceKm(
+              input.radiusCenterLat as number,
+              input.radiusCenterLng as number,
+              item.lat,
+              item.lng
+            )
           : Number.POSITIVE_INFINITY;
 
       candidates.push({

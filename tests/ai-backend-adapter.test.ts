@@ -9,7 +9,6 @@ import {
   BackendUnavailableError,
   getDataContextAdapter,
   piiSafeDynamicKnowledgeSchema,
-  SimulationDataAdapter,
 } from "@/lib/ai/knowledgeAdapter";
 import { buildMonitoringFilterParams } from "@/lib/ai/backendDataAdapter";
 import { sanitizeNonPiiText } from "@/lib/ai/backendDataMappers";
@@ -72,6 +71,69 @@ function makeHazardsPayload(titleOverride?: string) {
   };
 }
 
+function makeMapPayload(featuresOverride?: Array<{
+  user_id: string;
+  coords: [number, number];
+  safety_status: "safe" | "sos" | "unconfirmed";
+  location_freshness: "fresh" | "stale";
+  hazard_exposure: string;
+}>) {
+  const features = (
+    featuresOverride ?? [
+      { user_id: "u-1", coords: [112.938, -8.203], safety_status: "sos", location_freshness: "stale", hazard_exposure: "exposed" },
+      { user_id: "u-1", coords: [112.938, -8.203], safety_status: "sos", location_freshness: "stale", hazard_exposure: "exposed" },
+      { user_id: "u-2", coords: [112.94, -8.205], safety_status: "safe", location_freshness: "fresh", hazard_exposure: "outside_mapped_zone" },
+      { user_id: "u-3", coords: [112.942, -8.206], safety_status: "unconfirmed", location_freshness: "fresh", hazard_exposure: "unknown" },
+    ]
+  ).map((item) => ({
+    type: "Feature" as const,
+    geometry: { type: "Point" as const, coordinates: item.coords },
+    properties: {
+      user_id: item.user_id,
+      safety_status: item.safety_status,
+      location_freshness: item.location_freshness,
+      hazard_exposure: item.hazard_exposure,
+    },
+  }));
+
+  return {
+    request_id: "req-map-1",
+    payload: {
+      as_of: "2026-12-12T10:00:00Z",
+      filter: { city_id: "kab-lumajang", district_id: "kec-pronojiwo" },
+      kpi: { users: 12, families: 4, safe: 7, sos: 2, unconfirmed: 3, gps_stale: 4 },
+      regions: [
+        {
+          id: "kab-lumajang",
+          parent_id: null,
+          name: "Kabupaten Lumajang",
+          level: "city",
+          source: "Kemendagri",
+          boundary_version: "v1",
+          data_mode: "live",
+          boundary: null,
+        },
+        {
+          id: "kec-pronojiwo",
+          parent_id: "kab-lumajang",
+          name: "Pronojiwo",
+          level: "district",
+          source: "Kemendagri",
+          boundary_version: "v1",
+          data_mode: "live",
+          boundary: {
+            type: "Polygon",
+            coordinates: [[[112.9, -8.25], [112.98, -8.25], [112.98, -8.15], [112.9, -8.15], [112.9, -8.25]]],
+          },
+        },
+      ],
+      visible_by_district: { "kec-pronojiwo": 3 },
+      hazard_feeds: [],
+      members: { type: "FeatureCollection", features },
+    },
+  };
+}
+
 function makePostReq(path: string, body: unknown, token?: string): Request {
   return new Request(`http://localhost:3000${path}`, {
     method: "POST",
@@ -99,25 +161,34 @@ describe("AI BackendDataAdapter & Live Route Handlers", () => {
     else process.env.AI_DATA_MODE = prevAiMode;
   });
 
-  it("getDataContextAdapter selects BackendDataAdapter only when AI_DATA_MODE=live and BACKEND_API_URL is set", () => {
+  it("getDataContextAdapter fails closed unless AI_DATA_MODE=live and BACKEND_API_URL are set", () => {
     process.env.AI_DATA_MODE = "mock";
     process.env.BACKEND_API_URL = "http://127.0.0.1:18080";
-    assert.equal(getDataContextAdapter() instanceof SimulationDataAdapter, true);
+    assert.throws(
+      () => getDataContextAdapter(),
+      (err: unknown) => err instanceof BackendUnavailableError && err.status === 503
+    );
 
     process.env.AI_DATA_MODE = "live";
     delete process.env.BACKEND_API_URL;
-    assert.equal(getDataContextAdapter() instanceof SimulationDataAdapter, true);
+    assert.throws(
+      () => getDataContextAdapter(),
+      (err: unknown) => err instanceof BackendUnavailableError && err.status === 503
+    );
 
     process.env.BACKEND_API_URL = "http://127.0.0.1:18080";
     assert.equal(getDataContextAdapter() instanceof BackendDataAdapter, true);
   });
 
-  it("BackendDataAdapter forwards cuak_operator + MonitoringFilter and maps PII-safe live snapshot", async () => {
+  it("BackendDataAdapter forwards cuak_operator + MonitoringFilter and enriches stats from /operator/map", async () => {
     await withEnvAndAxiosAdapter(
       LIVE_ENV,
       async (config) => {
         if (config.url === "/api/v1/operator/dashboard") {
           return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeDashboardPayload() };
+        }
+        if (config.url === "/api/v1/operator/map") {
+          return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeMapPayload() };
         }
         return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeHazardsPayload() };
       },
@@ -130,33 +201,67 @@ describe("AI BackendDataAdapter & Live Route Handlers", () => {
           operatorToken: VALID_TOKEN,
         });
 
-        assert.equal(recorded.length, 2);
-        assert.equal(recorded[0].headers.cookie, `cuak_operator=${VALID_TOKEN}`);
-        assert.deepEqual(recorded[0].params, {
+        assert.equal(recorded.length, 3);
+        const dashCall = recorded.find((c) => c.url === "/api/v1/operator/dashboard");
+        const mapCall = recorded.find((c) => c.url === "/api/v1/operator/map");
+        const hazCall = recorded.find((c) => c.url === "/api/v1/operator/hazard-layers");
+        assert.ok(dashCall && mapCall && hazCall);
+        assert.equal(dashCall.headers.cookie, `cuak_operator=${VALID_TOKEN}`);
+        assert.deepEqual(dashCall.params, {
           city_id: "kab-lumajang",
           district_id: "kec-pronojiwo",
           center_lat: -8.203,
           center_lng: 112.938,
           radius_m: 12500,
         });
-        assert.equal(recorded[1].headers.cookie, `cuak_operator=${VALID_TOKEN}`);
+        assert.equal(mapCall.params?.zoom, 12);
+        assert.equal(typeof mapCall.params?.bbox, "string");
+        assert.equal(hazCall.headers.cookie, `cuak_operator=${VALID_TOKEN}`);
 
         assert.equal(piiSafeDynamicKnowledgeSchema.safeParse(snapshot).success, true);
         assert.equal(snapshot.dataSourceMode, "live_backend");
+        assert.equal(snapshot.regionLabel, "Kabupaten Lumajang, Pronojiwo");
         assert.equal(snapshot.aggregateStats.totalUniqueUsers, 12);
         assert.equal(snapshot.aggregateStats.currentGpsUsers, 8);
         assert.equal(snapshot.aggregateStats.staleGpsUsers, 4);
-        assert.equal(snapshot.aggregateStats.unknownRiskUsers, 12);
-        assert.equal(snapshot.aggregateStats.sosWithStaleGpsCount, 0);
+        assert.equal(snapshot.aggregateStats.sosWithStaleGpsCount, 1);
+        assert.equal(snapshot.aggregateStats.exposedUsers, 1);
+        assert.equal(snapshot.aggregateStats.outsideZoneUsers, 1);
+        assert.equal(snapshot.aggregateStats.unknownRiskUsers, 10);
         assert.equal(snapshot.aggregateStats.latestCheckInAt, null);
         assert.deepEqual(snapshot.poskoList, []);
         assert.equal(snapshot.kecamatanBreakdown.length, 1);
+        assert.equal(snapshot.kecamatanBreakdown[0].kecamatanName, "Pronojiwo");
+        assert.equal(snapshot.kecamatanBreakdown[0].exposedCount, 1);
         assert.equal(snapshot.magmaHazards[0].type, "tsunami");
         assert.equal(snapshot.magmaHazards[0].alertLevel, "awas");
         assert.equal(snapshot.magmaHazards[1].type, "volcano");
         assert.equal(snapshot.magmaHazards[1].alertLevel, "siaga");
         assert.equal(snapshot.magmaHazards[2].type, "landslide");
         assert.doesNotThrow(() => assertNoPiiInString(JSON.stringify(snapshot)));
+      }
+    );
+
+    // Non-auth /operator/map error degrades gracefully while /dashboard + /hazard-layers succeed
+    await withEnvAndAxiosAdapter(
+      LIVE_ENV,
+      async (config) => {
+        if (config.url === "/api/v1/operator/dashboard") {
+          return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeDashboardPayload() };
+        }
+        if (config.url === "/api/v1/operator/map") {
+          return { status: 404, statusText: "Not Found", headers: new AxiosHeaders(), data: { request_id: "r-404", payload: { error: { code: 404, message: "not found" } } } };
+        }
+        return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeHazardsPayload() };
+      },
+      async () => {
+        const snapshot = await new BackendDataAdapter().getRegionSnapshot({
+          ...BASE_INPUT,
+          operatorToken: VALID_TOKEN,
+        });
+        assert.equal(snapshot.aggregateStats.exposedUsers, 0);
+        assert.equal(snapshot.aggregateStats.unknownRiskUsers, 12);
+        assert.equal(snapshot.aggregateStats.sosWithStaleGpsCount, 0);
       }
     );
   });
@@ -261,8 +366,27 @@ describe("AI BackendDataAdapter & Live Route Handlers", () => {
         if (config.url === "/api/v1/operator/me") {
           return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: { request_id: "r-me", payload: { id: "op-1", username: "op.lmj", region_ids: ["kab-lumajang"] } } };
         }
+        if (config.url === "/api/v1/operator/regions") {
+          return {
+            status: 200,
+            statusText: "OK",
+            headers: new AxiosHeaders(),
+            data: {
+              request_id: "r-reg",
+              payload: {
+                regions: [
+                  { id: "kab-lumajang", parent_id: null, name: "Kabupaten Lumajang", level: "city", source: "Kemendagri", boundary_version: "v1", data_mode: "live", boundary: null },
+                  { id: "kec-pronojiwo", parent_id: "kab-lumajang", name: "Pronojiwo", level: "district", source: "Kemendagri", boundary_version: "v1", data_mode: "live", boundary: null },
+                ],
+              },
+            },
+          };
+        }
         if (config.url === "/api/v1/operator/dashboard") {
           return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeDashboardPayload() };
+        }
+        if (config.url === "/api/v1/operator/map") {
+          return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeMapPayload() };
         }
         return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeHazardsPayload() };
       },
@@ -349,6 +473,9 @@ describe("AI BackendDataAdapter & Live Route Handlers", () => {
         if (config.url === "/api/v1/operator/dashboard") {
           return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeDashboardPayload(4) };
         }
+        if (config.url === "/api/v1/operator/map") {
+          return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeMapPayload() };
+        }
         return { status: 200, statusText: "OK", headers: new AxiosHeaders(), data: makeHazardsPayload("Info +*******0101, +1-555-123-4567, +1-555-***-4567, +1-555-**-4567") };
       },
       async () => {
@@ -384,14 +511,35 @@ describe("AI BackendDataAdapter & Live Route Handlers", () => {
     );
 
     await withEnvAndAxiosAdapter({ BACKEND_API_URL: undefined, AI_DATA_MODE: "mock" }, null, async () => {
-      const simDeps = {
-        getSession: async () => ({ id: "op-demo", name: "Op Demo", email: "op@sim.cuak", agencyLabel: "BPBD", role: "operator" as const, allowedKabupatenIds: ["demo-a"], isSimulated: true }),
+      const mockSession = {
+        id: "op-demo",
+        name: "Op Demo",
+        email: "op@demo.cuak",
+        agencyLabel: "BPBD",
+        role: "operator" as const,
+        allowedKabupatenIds: ["demo-a"],
+        isSimulated: false,
+      };
+      const failClosedRes = await handlePostAiAnalyze(
+        makePostReq("/api/ai/analyze", { ...BASE_INPUT, kabupatenId: "all", kecamatanId: "all" }),
+        { getSession: async () => mockSession, generateContentFn: mockAnalyzeGemini }
+      );
+      assert.equal(failClosedRes.status, 503);
+
+      const injectedDeps = {
+        getSession: async () => mockSession,
+        dataAdapter: {
+          mode: "live" as const,
+          getRegionSnapshot: async () => {
+            throw new Error("should not run for out-of-scope");
+          },
+        },
         generateContentFn: mockAnalyzeGemini,
       };
-      const simAllOutOfScope = await handlePostAiAnalyze(makePostReq("/api/ai/analyze", { ...BASE_INPUT, kabupatenId: "all", kecamatanId: "kec-cangkringan" }), simDeps);
-      assert.equal(simAllOutOfScope.status, 403);
-      const simDistrictOutOfScope = await handlePostAiAnalyze(makePostReq("/api/ai/analyze", { ...BASE_INPUT, kabupatenId: "demo-a", kecamatanId: "kec-cangkringan" }), simDeps);
-      assert.equal(simDistrictOutOfScope.status, 403);
+      const allOutOfScope = await handlePostAiAnalyze(makePostReq("/api/ai/analyze", { ...BASE_INPUT, kabupatenId: "all", kecamatanId: "kec-cangkringan" }), injectedDeps);
+      assert.equal(allOutOfScope.status, 403);
+      const districtOutOfScope = await handlePostAiAnalyze(makePostReq("/api/ai/analyze", { ...BASE_INPUT, kabupatenId: "demo-a", kecamatanId: "kec-cangkringan" }), injectedDeps);
+      assert.equal(districtOutOfScope.status, 403);
     });
   });
 });

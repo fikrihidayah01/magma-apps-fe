@@ -6,7 +6,6 @@ import { GET as familyDetailGet } from "@/app/api/operator/families/[id]/route";
 import { GET as hazardLayersGet } from "@/app/api/operator/hazard-layers/route";
 import { GET as mapGet } from "@/app/api/operator/map/route";
 import { BACKEND_SESSION_COOKIE_NAME } from "@/lib/api/server";
-import { SESSION_COOKIE_NAME } from "@/lib/auth/constants";
 import {
   EXPECTED_NO_STORE,
   VALID_TOKEN,
@@ -303,77 +302,46 @@ describe("Operator Monitoring & Families BFF Routes", () => {
     );
   });
 
-  it("supports deterministic simulation fallback across all 5 BFF routes when BACKEND_API_URL is unset", async () => {
+  it("fails closed with 503 and NO_STORE_HEADERS across all 5 operator routes when BACKEND_API_URL is unset", async () => {
     await withEnvAndAxiosAdapter(
       { BACKEND_API_URL: undefined, NODE_ENV: "test" },
       null,
-      async () => {
-        const simHeaders = { Cookie: `${SESSION_COOKIE_NAME}=operator_lumajang` };
+      async (recorded) => {
+        const authHeaders = { Cookie: `${BACKEND_SESSION_COOKIE_NAME}=${VALID_TOKEN}` };
+        const responses = await Promise.all([
+          dashboardGet(
+            new Request("http://localhost:3000/api/operator/dashboard", {
+              headers: authHeaders,
+            })
+          ),
+          mapGet(
+            new Request("http://localhost:3000/api/operator/map?zoom=12", {
+              headers: authHeaders,
+            })
+          ),
+          familiesGet(
+            new Request("http://localhost:3000/api/operator/families?status=sos&limit=1", {
+              headers: authHeaders,
+            })
+          ),
+          familyDetailGet(
+            new Request(`http://localhost:3000/api/operator/families/${FAMILY_UUID}`, {
+              headers: authHeaders,
+            }),
+            { params: Promise.resolve({ id: FAMILY_UUID }) }
+          ),
+          hazardLayersGet(
+            new Request("http://localhost:3000/api/operator/hazard-layers", {
+              headers: authHeaders,
+            })
+          ),
+        ]);
 
-        const dashRes = await dashboardGet(
-          new Request("http://localhost:3000/api/operator/dashboard", {
-            headers: simHeaders,
-          })
-        );
-        assert.equal(dashRes.status, 200);
-        assert.equal(dashRes.headers.get("cache-control"), EXPECTED_NO_STORE);
-        const dashBody = await dashRes.json();
-        assert.equal(dashBody.sourceMode, "simulation");
-        assert.ok(dashBody.kpi.users > 0);
-        assert.ok("kec-pronojiwo" in dashBody.districts);
-
-        const outOfScope = await dashboardGet(
-          new Request(
-            "http://localhost:3000/api/operator/dashboard?city_id=kab-sleman",
-            { headers: simHeaders }
-          )
-        );
-        assert.equal(outOfScope.status, 403);
-
-        const mapRes = await mapGet(
-          new Request("http://localhost:3000/api/operator/map?zoom=12", {
-            headers: simHeaders,
-          })
-        );
-        assert.equal(mapRes.status, 200);
-        const mapBody = await mapRes.json();
-        assert.equal(mapBody.detailedMembersIncluded, true);
-        assert.ok(mapBody.members.length > 0);
-
-        const famRes = await familiesGet(
-          new Request("http://localhost:3000/api/operator/families?status=sos&limit=1", {
-            headers: simHeaders,
-          })
-        );
-        assert.equal(famRes.status, 200);
-        const famBody = await famRes.json();
-        assert.equal(famBody.families[0].safetyStatus, "sos");
-
-        const detailOk = await familyDetailGet(
-          new Request("http://localhost:3000/api/operator/families/fc-sim-01", {
-            headers: simHeaders,
-          }),
-          { params: Promise.resolve({ id: "fc-sim-01" }) }
-        );
-        assert.equal(detailOk.status, 200);
-
-        const detailOutOfScope = await familyDetailGet(
-          new Request("http://localhost:3000/api/operator/families/fc-sim-05", {
-            headers: simHeaders,
-          }),
-          { params: Promise.resolve({ id: "fc-sim-05" }) }
-        );
-        assert.equal(detailOutOfScope.status, 404);
-
-        const hazRes = await hazardLayersGet(
-          new Request("http://localhost:3000/api/operator/hazard-layers", {
-            headers: simHeaders,
-          })
-        );
-        assert.equal(hazRes.status, 200);
-        const hazBody = await hazRes.json();
-        assert.equal(hazBody.sourceMode, "simulation");
-        assert.ok(hazBody.hazards.length > 0);
+        for (const res of responses) {
+          assert.equal(res.status, 503);
+          assert.equal(res.headers.get("cache-control"), EXPECTED_NO_STORE);
+        }
+        assert.equal(recorded.length, 0);
       }
     );
   });

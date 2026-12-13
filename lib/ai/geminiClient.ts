@@ -237,9 +237,14 @@ export async function generateBroadcastTemplate(
   generateContentFn?: GenerateContentFn
 ): Promise<AiBroadcastTemplateResult> {
   const { modelId, runner } = resolveAiRuntimeConfig(generateContentFn);
+  const categoryGuidance =
+    category === "aid_info"
+      ? "Untuk kategori aid_info (Informasi Bantuan), fokus pada koordinasi layanan dan informasi bantuan resmi (logistik, air bersih, layanan kesehatan) tanpa mengarang nama posko atau titik distribusi yang tidak ada dalam DYNAMIC_KNOWLEDGE."
+      : "";
   const prompt = [
     `Buat draft SMS operator Find My CUAK untuk kategori "${category}" berdasarkan DYNAMIC_KNOWLEDGE berikut.`,
     "Aturan: isi internalTitle (3-80 karakter) dan messageBody (10-459 karakter) siap pakai tanpa placeholder atau koordinat desimal, sebutkan wilayah target dan sumber resmi.",
+    ...(categoryGuidance ? [categoryGuidance] : []),
     knowledge.dataSourceMode === "simulation"
       ? "Karena dataSourceMode='simulation', awali messageBody dengan '[SIMULASI CUAK] '."
       : "Mode dataSourceMode='live_backend': jangan sertakan '[SIMULASI CUAK]'.",

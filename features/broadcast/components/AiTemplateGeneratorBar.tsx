@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/Icons";
 import {
   BROADCAST_CATEGORY_LABELS,
+  type BroadcastEditorModeTab,
   type ClientTemplateReadiness,
 } from "@/features/broadcast/broadcastEditorUtils";
 import { formatTimeWib } from "@/lib/geo/hazardMath";
@@ -16,8 +17,8 @@ import type {
 } from "@/types/cuak";
 
 interface AiTemplateGeneratorBarProps {
-  modeTab: "manual" | "ai";
-  onChangeModeTab: (tab: "manual" | "ai") => void;
+  modeTab: BroadcastEditorModeTab;
+  onChangeModeTab: (tab: BroadcastEditorModeTab) => void;
   selectedCategory: BroadcastCategory;
   readiness: ClientTemplateReadiness;
   isAiDraft: boolean;
@@ -25,7 +26,6 @@ interface AiTemplateGeneratorBarProps {
   lastTemplate: AiBroadcastTemplateResult | null;
   serverMissingFields: string[] | null;
   error: string | null;
-  onSwitchToManualTemplate: (category: BroadcastCategory) => void;
 }
 
 export function AiTemplateGeneratorBar({
@@ -38,7 +38,6 @@ export function AiTemplateGeneratorBar({
   lastTemplate,
   serverMissingFields,
   error,
-  onSwitchToManualTemplate,
 }: AiTemplateGeneratorBarProps) {
   const blockedFields =
     serverMissingFields && serverMissingFields.length > 0
@@ -47,16 +46,13 @@ export function AiTemplateGeneratorBar({
         ? readiness.missingFields
         : [];
 
-  const tabs: Array<{ id: "manual" | "ai"; label: string; dot?: boolean }> = [
+  const tabs: Array<{ id: BroadcastEditorModeTab; label: string; dot?: boolean }> = [
     { id: "manual", label: "Template Manual" },
     { id: "ai", label: "Generator AI", dot: isAiDraft },
   ];
 
-  function handleTabClick(tabId: "manual" | "ai") {
+  function handleTabClick(tabId: BroadcastEditorModeTab) {
     onChangeModeTab(tabId);
-    if (tabId === "manual" && isAiDraft) {
-      onSwitchToManualTemplate(selectedCategory);
-    }
   }
 
   return (
@@ -75,7 +71,7 @@ export function AiTemplateGeneratorBar({
               role="tab"
               aria-selected={selected}
               onClick={() => handleTabClick(tab.id)}
-              className={`inline-flex min-h-10 items-center justify-center gap-1.5 px-3 text-xs font-semibold transition ${
+              className={`inline-flex min-h-11 items-center justify-center gap-1.5 px-3 text-xs font-semibold transition ${
                 selected
                   ? "cuak-liquid-btn text-primary-strong"
                   : "rounded-full text-navy hover:bg-white/45"
@@ -210,4 +206,4 @@ export function AiTemplateGeneratorBar({
   );
 }
 
-export { BroadcastEditorSection } from "@/features/broadcast/components/BroadcastEditorSection";
+
